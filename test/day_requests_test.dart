@@ -3,7 +3,11 @@ import 'package:panaderoso_pedidos/logic/day_requests.dart';
 import 'package:panaderoso_pedidos/models.dart';
 
 DayRequest req(String uid, String date, String band,
-        {String place = '', Map<String, int> items = const {}, bool seen = false, bool notified = false}) =>
+        {String place = '',
+        Map<String, int> items = const {},
+        bool seen = false,
+        bool notified = false,
+        DateTime? createdAt}) =>
     DayRequest(
       id: DayRequest.idFor(uid, date),
       customerId: uid,
@@ -14,6 +18,7 @@ DayRequest req(String uid, String date, String band,
       items: items,
       seen: seen,
       notified: notified,
+      createdAt: createdAt,
     );
 
 void main() {
@@ -58,7 +63,8 @@ void main() {
   test('resumen y nota', () {
     expect(requestSummary(req('a', '2026-11-28', 'manana', items: {'Donas': 1})),
         'En la mañana (9:00 a 12:00) · a domicilio · 1 pieza');
-    expect(requestSummary(req('a', '2026-11-28', 'noche', place: 'FIME')), 'En la noche (18:00 a 21:00) · en FIME');
+    expect(requestSummary(req('a', '2026-11-28', 'noche', place: 'FIME')),
+        'En la noche (18:00 a 21:00) · en FIME');
     expect(cleanRequestNote('  hola   mundo '), 'hola mundo');
     expect(cleanRequestNote('x' * 500).length, requestNoteMaxChars);
   });
@@ -73,5 +79,68 @@ void main() {
     expect(r.pieces, 2);
     expect(DayRequest.idFor('u', '2026-11-28'), r.id);
     expect(r.toMap()['seen'], false);
+  });
+
+  group('la tarjeta amarilla de Días de entrega', () {
+    DeliveryDay day(String date, {bool open = true, bool closed = false}) =>
+        DeliveryDay(date: date, open: open, slots: const ['15:00'], closed: closed);
+    final at = DateTime(2026, 11, 24, 9);
+
+    test('se quita sola cuando ya abriste el día y ya les avisaste', () {
+      final groups = groupRequests([
+        req('ana', '2026-11-30', 'tarde', notified: true, seen: true),
+      ], now);
+      expect(requestStatus(groups.single, [day('2026-11-30')], now), RequestStatus.atendido);
+      expect(needingAttention(groups, [day('2026-11-30')], const {}, now), isEmpty);
+    });
+
+    test('sigue mientras no abres el día o falta avisar', () {
+      final groups = groupRequests([
+        req('ana', '2026-11-30', 'tarde'),
+        req('beto', '2026-12-02', 'manana'),
+      ], now);
+      final days = [day('2026-11-30')];
+      expect(requestStatus(groups[0], days, now), RequestStatus.faltaAvisar);
+      expect(requestStatus(groups[1], days, now), RequestStatus.porAbrir);
+      expect(needingAttention(groups, days, const {}, now).map((g) => g.date), ['2026-11-30', '2026-12-02']);
+    });
+
+    test('un segundo reparto (fecha-2), pausado o ya repartiendo cuenta como abierto', () {
+      final g = groupRequests([req('ana', '2026-11-30', 'tarde')], now).single;
+      expect(requestStatus(g, [day('2026-11-30-2')], now), RequestStatus.faltaAvisar);
+      // Ya no se puede pedir: no tiene caso avisarles, ya no estorba.
+      expect(requestStatus(g, [day('2026-11-30', open: false)], now), RequestStatus.atendido);
+      expect(requestStatus(g, [day('2026-11-30', closed: true)], now), RequestStatus.atendido);
+    });
+
+    test('quitarla a mano: se va hasta que alguien más pide ese día', () {
+      final first = groupRequests([req('ana', '2026-12-02', 'tarde', createdAt: at)], now);
+      final changes = dismissChanges(first, {'2026-11-20': at}, now);
+      // De paso se borra la fecha que ya pasó.
+      expect(changes, {'2026-11-20': null, '2026-12-02': at});
+      final dismissed = {'2026-12-02': at};
+      expect(isDismissed(first.single, dismissed), isTrue);
+      expect(needingAttention(first, const [], dismissed, now), isEmpty);
+
+      final later = groupRequests([
+        req('ana', '2026-12-02', 'tarde', createdAt: at),
+        req('beto', '2026-12-02', 'manana', createdAt: at.add(const Duration(hours: 3))),
+      ], now);
+      expect(isDismissed(later.single, dismissed), isFalse);
+      expect(needingAttention(later, const [], dismissed, now).single.customers, 2);
+    });
+
+    test('hasta cuándo: la sugerencia más nueva, o ahorita si no trae hora', () {
+      final g = groupRequests([
+        req('ana', '2026-12-02', 'tarde', createdAt: at),
+        req('beto', '2026-12-02', 'tarde', createdAt: at.add(const Duration(minutes: 5))),
+        req('caro', '2026-12-02', 'tarde'),
+      ], now)
+          .single;
+      expect(dismissUntil(g, now), at.add(const Duration(minutes: 5)));
+      final sinHora = groupRequests([req('ana', '2026-12-02', 'tarde')], now).single;
+      expect(dismissUntil(sinHora, now), now);
+      expect(isDismissed(sinHora, {'2026-12-02': now}), isTrue);
+    });
   });
 }

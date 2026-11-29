@@ -547,6 +547,24 @@ class Repo {
     }
   }
 
+  /// Días que el dueño quitó del aviso de "Días que piden": fecha → la sugerencia
+  /// más nueva que había al quitarlo (ver isDismissed). Va en su propio documento
+  /// (no en dayRequests) para no tocar las reglas, y solo guarda fechas.
+  DocumentReference<Map<String, dynamic>> get _dismissedDays => _db.collection('config').doc('diasQuePiden');
+
+  Stream<Map<String, DateTime>> dismissedRequestDays() => _dismissedDays.snapshots().map((s) => {
+        for (final e in ((s.data()?['descartados'] as Map?) ?? const {}).entries)
+          if (e.value is Timestamp) '${e.key}': (e.value as Timestamp).toDate(),
+      });
+
+  /// Quita (fecha → hasta cuándo) o vuelve a mostrar (fecha → null) días del aviso.
+  Future<void> setDismissedRequestDays(Map<String, DateTime?> changes) => _dismissedDays.set({
+        'descartados': {
+          for (final e in changes.entries)
+            e.key: e.value == null ? FieldValue.delete() : Timestamp.fromDate(e.value!),
+        },
+      }, SetOptions(merge: true));
+
   // ---------- Mercadito ----------
   //
   // Todo se escribe directo en Firestore (sin funciones del servidor): si no hay

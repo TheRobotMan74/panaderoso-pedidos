@@ -100,6 +100,75 @@ List<RequestedDay> groupRequests(Iterable<DayRequest> all, DateTime now) {
   ];
 }
 
+/// En qué va un día que piden los clientes.
+enum RequestStatus {
+  /// Todavía no abres ese día.
+  porAbrir,
+
+  /// Ya lo abriste y se puede pedir, pero falta avisarle a alguien.
+  faltaAvisar,
+
+  /// Ya lo abriste y ya les avisaste (o ya empezaste a repartir): no hay nada que hacer.
+  atendido,
+}
+
+/// Cualquier reparto de esa fecha cuenta como "ya lo abriste", aunque lo hayas
+/// pausado o ya estés repartiendo. Solo se puede avisar mientras se puede pedir.
+RequestStatus requestStatus(RequestedDay g, List<DeliveryDay> days, DateTime now) {
+  if (!days.any((d) => d.day == g.date)) return RequestStatus.porAbrir;
+  final orderable = orderableDays(days, now).any((d) => d.day == g.date);
+  return orderable && g.pending.isNotEmpty ? RequestStatus.faltaAvisar : RequestStatus.atendido;
+}
+
+/// ¿Quitaste este día del aviso de "Días de entrega"? [dismissed] guarda, por
+/// fecha, la sugerencia más nueva que había cuando lo quitaste: si alguien lo
+/// pide (o cambia lo que pidió) después, vuelve a salir.
+bool isDismissed(RequestedDay g, Map<String, DateTime> dismissed) {
+  final until = dismissed[g.date];
+  if (until == null) return false;
+  return g.requests.every((r) => r.createdAt == null || !r.createdAt!.isAfter(until));
+}
+
+/// Hasta cuándo quitar el día: la hora (del servidor) de la sugerencia más nueva,
+/// para que no importe si el reloj del celular va atrasado.
+DateTime dismissUntil(RequestedDay g, DateTime now) {
+  DateTime? last;
+  for (final r in g.requests) {
+    final c = r.createdAt;
+    if (c != null && (last == null || c.isAfter(last))) last = c;
+  }
+  return last ?? now;
+}
+
+/// Los días que todavía te piden algo (para la tarjeta amarilla de "Días de
+/// entrega"): sin abrir, o abiertos sin avisar. No salen los que ya atendiste
+/// ni los que quitaste.
+List<RequestedDay> needingAttention(
+  List<RequestedDay> groups,
+  List<DeliveryDay> days,
+  Map<String, DateTime> dismissed,
+  DateTime now,
+) =>
+    [
+      for (final g in groups)
+        if (requestStatus(g, days, now) != RequestStatus.atendido && !isDismissed(g, dismissed)) g,
+    ];
+
+/// Lo que se guarda al quitar [toDismiss] del aviso, y de paso se borran las
+/// fechas que ya pasaron para que no crezca (null = borrar).
+Map<String, DateTime?> dismissChanges(
+  Iterable<RequestedDay> toDismiss,
+  Map<String, DateTime> current,
+  DateTime now,
+) {
+  final today = dateKey(now);
+  return {
+    for (final d in current.keys)
+      if (d.compareTo(today) < 0) d: null,
+    for (final g in toDismiss) g.date: dismissUntil(g, now),
+  };
+}
+
 /// Sugerencias nuevas (que el dueño no ha visto) de hoy en adelante.
 int unseenRequests(Iterable<DayRequest> all, DateTime now) {
   final today = dateKey(now);
