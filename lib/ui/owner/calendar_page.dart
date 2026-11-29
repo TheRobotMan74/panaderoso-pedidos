@@ -41,7 +41,7 @@ class CalendarPage extends StatelessWidget {
                 return ListView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                   children: [
-                    const FadeSlideIn(child: DayRequestsBanner(onOpenDay: openRequestedDay)),
+                    FadeSlideIn(child: DayRequestsBanner(days: days, onOpenDay: openRequestedDay)),
                     FadeSlideIn(child: _GroupsCard(products: prodSnap.data!, groups: groups)),
                     if (days.isEmpty)
                       const Padding(

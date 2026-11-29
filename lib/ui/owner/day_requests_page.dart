@@ -23,6 +23,7 @@ class DayRequestsPage extends StatefulWidget {
 class _DayRequestsPageState extends State<DayRequestsPage> {
   late final _requests = Repo.instance.allDayRequests();
   late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
+  late final _dismissed = Repo.instance.dismissedRequestDays();
 
   /// Las que eran nuevas al abrir la pantalla siguen con su etiqueta "Nueva".
   final _newIds = <String>{};
@@ -45,62 +46,107 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
         stream: _requests,
         builder: (context, snap) => StreamBuilder<List<DeliveryDay>>(
           stream: _days,
-          builder: (context, daysSnap) {
-            if (snap.hasError) {
-              return EmptyState(title: 'No cargaron las sugerencias', message: '${snap.error}');
-            }
-            if (!snap.hasData) return const SkeletonList(count: 3);
-            final groups = groupRequests(snap.data!, DateTime.now());
-            WidgetsBinding.instance
-                .addPostFrameCallback((_) => _markSeen([for (final g in groups) ...g.requests]));
-            if (groups.isEmpty) {
-              return const EmptyState(
-                title: 'Nadie ha sugerido días',
-                message: 'Cuando un cliente no encuentre un día que le acomode, '
-                    'aquí vas a ver qué día y a qué hora le gustaría su pan.',
-              );
-            }
-            final open = {
-              for (final d in orderableDays(daysSnap.data ?? const [], DateTime.now())) d.day: d
-            };
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: groups.length + 1,
-              itemBuilder: (context, i) {
-                if (i == 0) {
-                  final people = {
-                    for (final g in groups)
-                      for (final r in g.requests) r.customerId
-                  }.length;
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                    child: Text(
-                      '$people ${people == 1 ? 'cliente sugirió' : 'clientes sugirieron'} '
-                      '${groups.length} ${groups.length == 1 ? 'día' : 'días'}. '
-                      'Los más pedidos tienen la barra más llena.',
-                      style: Theme.of(context).textTheme.bodySmall,
+          builder: (context, daysSnap) => StreamBuilder<Map<String, DateTime>>(
+            stream: _dismissed,
+            builder: (context, dismissedSnap) {
+              if (snap.hasError) {
+                return EmptyState(title: 'No cargaron las sugerencias', message: '${snap.error}');
+              }
+              if (!snap.hasData) return const SkeletonList(count: 3);
+              final now = DateTime.now();
+              final groups = groupRequests(snap.data!, now);
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => _markSeen([for (final g in groups) ...g.requests]));
+              if (groups.isEmpty) {
+                return const EmptyState(
+                  title: 'Nadie ha sugerido días',
+                  message: 'Cuando un cliente no encuentre un día que le acomode, '
+                      'aquí vas a ver qué día y a qué hora le gustaría su pan.',
+                );
+              }
+              final days = daysSnap.data ?? const <DeliveryDay>[];
+              final dismissed = dismissedSnap.data ?? const <String, DateTime>{};
+              return ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                itemCount: groups.length + 1,
+                itemBuilder: (context, i) {
+                  if (i == 0) {
+                    final people = {
+                      for (final g in groups)
+                        for (final r in g.requests) r.customerId
+                    }.length;
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                      child: Text(
+                        '$people ${people == 1 ? 'cliente sugirió' : 'clientes sugirieron'} '
+                        '${groups.length} ${groups.length == 1 ? 'día' : 'días'}. '
+                        'Los más pedidos tienen la barra más llena.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    );
+                  }
+                  final g = groups[i - 1];
+                  final most = groups.map((x) => x.customers).reduce((a, b) => a > b ? a : b);
+                  return FadeSlideIn(
+                    index: i,
+                    child: RequestedDayCard(
+                      day: g,
+                      most: most,
+                      status: requestStatus(g, days, now),
+                      dismissed: isDismissed(g, dismissed),
+                      newIds: _newIds,
+                      onOpen: () => widget.onOpenDay(context, g),
+                      onDismiss: () => dismissRequestedDays(context, [g], dismissed),
+                      onRestore: () =>
+                          Repo.instance.setDismissedRequestDays({g.date: null}).catchError((_) {}),
                     ),
                   );
-                }
-                final g = groups[i - 1];
-                final most = groups.map((x) => x.customers).reduce((a, b) => a > b ? a : b);
-                return FadeSlideIn(
-                  index: i,
-                  child: RequestedDayCard(
-                    day: g,
-                    most: most,
-                    openDay: open[g.date],
-                    newIds: _newIds,
-                    onOpen: () => widget.onOpenDay(context, g),
-                  ),
-                );
-              },
-            );
-          },
+                },
+              );
+            },
+          ),
         ),
       ),
     );
   }
+}
+
+/// Quita [days] de la tarjeta amarilla de "Días de entrega" (si no los vas a
+/// abrir o no les vas a avisar) y los marca vistos. Abajo sale "Deshacer".
+/// [onChange] es para que quien llama los esconda en ese momento.
+void dismissRequestedDays(
+  BuildContext context,
+  List<RequestedDay> days,
+  Map<String, DateTime> current, {
+  void Function(Map<String, DateTime?> changes)? onChange,
+}) {
+  if (days.isEmpty) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final changes = dismissChanges(days, current, DateTime.now());
+  onChange?.call(changes);
+  Repo.instance.setDismissedRequestDays(changes).catchError((_) {});
+  final unseen = [
+    for (final g in days)
+      for (final r in g.requests)
+        if (!r.seen) r.id,
+  ];
+  if (unseen.isNotEmpty) Repo.instance.markDayRequests(unseen, seen: true).catchError((_) {});
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(days.length == 1
+          ? 'Listo, ya no te sale arriba el ${dayLabel(days.first.date)}. '
+              'Si alguien más lo pide, vuelve a salir.'
+          : 'Listo, ya no te salen arriba. Si alguien más pide un día, vuelve a salir.'),
+      action: SnackBarAction(
+        label: 'Deshacer',
+        onPressed: () {
+          final undo = {for (final g in days) g.date: current[g.date]};
+          onChange?.call(undo);
+          Repo.instance.setDismissedRequestDays(undo).catchError((_) {});
+        },
+      ),
+    ));
 }
 
 /// Un día que piden: "Viernes 28 · 4 clientes", las horas, dónde, qué pan, y quiénes.
@@ -110,17 +156,25 @@ class RequestedDayCard extends StatelessWidget {
   /// El día con más clientes (para la barra).
   final int most;
 
-  /// Si ese día ya está abierto.
-  final DeliveryDay? openDay;
+  /// Si ya lo abriste y si ya les avisaste.
+  final RequestStatus status;
+
+  /// Lo quitaste de la tarjeta amarilla de "Días de entrega".
+  final bool dismissed;
   final Set<String> newIds;
   final VoidCallback onOpen;
+  final VoidCallback? onDismiss;
+  final VoidCallback? onRestore;
   const RequestedDayCard({
     super.key,
     required this.day,
     required this.most,
     required this.onOpen,
-    this.openDay,
+    this.status = RequestStatus.porAbrir,
+    this.dismissed = false,
     this.newIds = const {},
+    this.onDismiss,
+    this.onRestore,
   });
 
   Future<void> _notify(BuildContext context) async {
@@ -144,9 +198,12 @@ class RequestedDayCard extends StatelessWidget {
             children: [
               Expanded(child: Text(capitalize(dayLabel(g.date)), style: theme.textTheme.titleMedium)),
               if (isNew) const _Pill('Nueva', Pan.miel, Pan.cacao),
-              if (openDay != null) ...[
+              if (status != RequestStatus.porAbrir) ...[
                 const SizedBox(width: 6),
                 const _Pill('Abierto', Pan.salviaClara, Color(0xFF3D5A31)),
+              ] else if (dismissed) ...[
+                const SizedBox(width: 6),
+                const _Pill('No lo abrirás', Pan.harina, Pan.canela),
               ],
             ],
           ),
@@ -240,20 +297,52 @@ class RequestedDayCard extends StatelessWidget {
               ],
             ),
           ),
-          if (openDay == null)
-            FilledButton.icon(
-              onPressed: onOpen,
-              icon: const Icon(Icons.event_available_rounded),
-              label: const Text('Abrir este día'),
-            )
-          else if (pending > 0)
-            FilledButton.tonalIcon(
-              onPressed: () => _notify(context),
-              icon: const Icon(Icons.notifications_active_rounded),
-              label: Text('Avisarles que ya está abierto ($pending)'),
-            )
-          else
-            Text('✅ Ya les avisaste.', style: theme.textTheme.bodySmall!.copyWith(color: Pan.salvia)),
+          switch (status) {
+            RequestStatus.porAbrir => Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onOpen,
+                    icon: const Icon(Icons.event_available_rounded),
+                    label: const Text('Abrir este día'),
+                  ),
+                  if (!dismissed && onDismiss != null)
+                    TextButton(onPressed: onDismiss, child: const Text('No lo voy a abrir')),
+                ],
+              ),
+            RequestStatus.faltaAvisar => Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () => _notify(context),
+                    icon: const Icon(Icons.notifications_active_rounded),
+                    label: Text('Avisarles que ya está abierto ($pending)'),
+                  ),
+                  if (!dismissed && onDismiss != null)
+                    TextButton(onPressed: onDismiss, child: const Text('No les voy a avisar')),
+                ],
+              ),
+            RequestStatus.atendido => Text(
+                pending == 0 ? '✅ Ya les avisaste.' : '✅ Ya abriste este día.',
+                style: theme.textTheme.bodySmall!.copyWith(color: Pan.salvia),
+              ),
+          },
+          if (dismissed && status != RequestStatus.atendido) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Ya no te sale arriba en Días de entrega.', style: theme.textTheme.bodySmall),
+                ),
+                if (onRestore != null)
+                  TextButton(onPressed: onRestore, child: const Text('Volver a mostrar')),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -343,40 +432,126 @@ class _Chip extends StatelessWidget {
       );
 }
 
-/// Arriba de "Días de entrega": "4 clientes piden días → Ver".
-class DayRequestsBanner extends StatelessWidget {
+/// Arriba de "Días de entrega": "4 clientes piden días → Ver". Solo sale
+/// mientras hay algo que hacer (abrir el día o avisarles). Se quita sola en
+/// cuanto les avisas, o con la ✕ (o deslizándola) si no piensas abrir esos días.
+/// Si ya no hay pendientes pero sí sugerencias, queda un renglón chiquito para
+/// entrar a verlas.
+class DayRequestsBanner extends StatefulWidget {
+  /// Los repartos de hoy en adelante (para saber qué días ya abriste).
+  final List<DeliveryDay> days;
   final void Function(BuildContext context, RequestedDay day) onOpenDay;
-  const DayRequestsBanner({super.key, required this.onOpenDay});
+  const DayRequestsBanner({super.key, required this.days, required this.onOpenDay});
+
+  @override
+  State<DayRequestsBanner> createState() => _DayRequestsBannerState();
+}
+
+class _DayRequestsBannerState extends State<DayRequestsBanner> {
+  late final _requests = Repo.instance.allDayRequests();
+  late final _dismissed = Repo.instance.dismissedRequestDays();
+
+  /// Lo que acabas de quitar o volver a mostrar aquí, para que se vea al
+  /// momento sin esperar a que regrese de Firestore (null = se muestra).
+  final _changes = <String, DateTime?>{};
+
+  void _openPage(BuildContext context) => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => DayRequestsPage(onOpenDay: widget.onOpenDay)),
+      );
 
   @override
   Widget build(BuildContext context) => StreamBuilder<List<DayRequest>>(
-        stream: Repo.instance.allDayRequests(),
-        builder: (context, snap) {
-          final groups = groupRequests(snap.data ?? const [], DateTime.now());
-          final child = groups.isEmpty ? const SizedBox(width: double.infinity) : _card(context, groups);
-          return AnimatedSize(
-            duration: Motion.of(context, Motion.medio),
-            curve: Motion.curva,
-            alignment: Alignment.topCenter,
-            child: child,
-          );
+        stream: _requests,
+        builder: (context, snap) => StreamBuilder<Map<String, DateTime>>(
+          stream: _dismissed,
+          builder: (context, dismissedSnap) {
+            final now = DateTime.now();
+            final dismissed = {...?dismissedSnap.data};
+            for (final e in _changes.entries) {
+              if (e.value == null) {
+                dismissed.remove(e.key);
+              } else {
+                dismissed[e.key] = e.value!;
+              }
+            }
+            final groups = groupRequests(snap.data ?? const [], now);
+            final todo = needingAttention(groups, widget.days, dismissed, now);
+            final Widget child;
+            if (todo.isNotEmpty) {
+              child = Dismissible(
+                key: ValueKey('dias-que-piden-${todo.map((g) => g.date).join()}'),
+                onDismissed: (_) => _dismiss(todo, dismissed),
+                child: _card(context, todo, dismissed, now),
+              );
+            } else if (groups.isNotEmpty && dismissedSnap.hasData) {
+              child = Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _openPage(context),
+                  icon: const Text('🙋', style: TextStyle(fontSize: 16)),
+                  label: const Text('Ver días que piden'),
+                ),
+              );
+            } else {
+              child = const SizedBox(width: double.infinity);
+            }
+            return AnimatedSize(
+              duration: Motion.of(context, Motion.medio),
+              curve: Motion.curva,
+              alignment: Alignment.topCenter,
+              child: child,
+            );
+          },
+        ),
+      );
+
+  void _dismiss(List<RequestedDay> todo, Map<String, DateTime> current) => dismissRequestedDays(
+        context,
+        todo,
+        current,
+        onChange: (c) {
+          if (mounted) setState(() => _changes.addAll(c));
         },
       );
 
-  Widget _card(BuildContext context, List<RequestedDay> groups) {
+  Widget _card(BuildContext context, List<RequestedDay> todo, Map<String, DateTime> dismissed, DateTime now) {
     final theme = Theme.of(context);
-    final people = {
-      for (final g in groups)
-        for (final r in g.requests) r.customerId
-    }.length;
-    final unseen = groups.fold(0, (a, g) => a + g.requests.where((r) => !r.seen).length);
-    final top = [...groups]..sort((a, b) => b.customers.compareTo(a.customers));
+    final toOpen = [
+      for (final g in todo)
+        if (requestStatus(g, widget.days, now) == RequestStatus.porAbrir) g,
+    ]..sort((a, b) => b.customers.compareTo(a.customers));
+    final toTell = [
+      for (final g in todo)
+        if (requestStatus(g, widget.days, now) == RequestStatus.faltaAvisar) g,
+    ];
+    final unseen = todo.fold(0, (a, g) => a + g.requests.where((r) => !r.seen).length);
+    final String title;
+    final List<String> lines;
+    if (toOpen.isNotEmpty) {
+      final people = {
+        for (final g in toOpen)
+          for (final r in g.requests) r.customerId
+      }.length;
+      final top = toOpen.first;
+      title = '$people ${people == 1 ? 'cliente pide' : 'clientes piden'} días';
+      lines = [
+        'El más pedido: ${dayLabel(top.date)} '
+            '(${top.customers} ${top.customers == 1 ? 'cliente' : 'clientes'})',
+        if (toTell.isNotEmpty) 'Falta avisar que abriste el ${dayLabel(toTell.first.date)}',
+      ];
+    } else {
+      final people = {
+        for (final g in toTell)
+          for (final r in g.pending) r.customerId
+      }.length;
+      title = 'Falta avisarle a $people ${people == 1 ? 'cliente' : 'clientes'}';
+      lines = ['Ya abriste el ${dayLabel(toTell.first.date)} y no saben'];
+    }
     return PanCard(
       margin: const EdgeInsets.only(top: 6, bottom: 6),
+      padding: const EdgeInsets.fromLTRB(16, 16, 4, 16),
       color: Pan.mielClara,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => DayRequestsPage(onOpenDay: onOpenDay)),
-      ),
+      onTap: () => _openPage(context),
       child: Row(
         children: [
           Badge(
@@ -395,18 +570,18 @@ class DayRequestsBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('$people ${people == 1 ? 'cliente pide' : 'clientes piden'} días',
-                    style: theme.textTheme.titleMedium),
+                Text(title, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 2),
-                Text(
-                  'El más pedido: ${dayLabel(top.first.date)} '
-                  '(${top.first.customers} ${top.first.customers == 1 ? 'cliente' : 'clientes'})',
-                  style: theme.textTheme.bodySmall,
-                ),
+                for (final l in lines) Text(l, style: theme.textTheme.bodySmall),
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: Pan.caramelo),
+          IconButton(
+            tooltip: 'Quitar',
+            color: Pan.caramelo,
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => _dismiss(todo, dismissed),
+          ),
         ],
       ),
     );
