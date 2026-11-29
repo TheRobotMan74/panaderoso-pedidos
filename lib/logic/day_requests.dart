@@ -200,3 +200,85 @@ String requestSummary(DayRequest r) {
     if (r.pieces > 0) '${r.pieces} ${r.pieces == 1 ? 'pieza' : 'piezas'}',
   ].join(' · ');
 }
+
+// ---------- Del aviso al pedido ----------
+//
+// Una sugerencia no es un pedido: es "me gustaría". Cuando el dueño abre ese
+// día, al cliente le sale arriba "¡Abrimos el día que pediste!" con un botón
+// que le llena el carrito y le deja puesto el día y la hora; él solo confirma.
+
+/// Las sugerencias del cliente cuyo día ya se puede pedir y que todavía no
+/// tienen pedido (en ningún reparto de esa fecha, sin contar los cancelados).
+List<DayRequest> readyToOrder(
+  Iterable<DayRequest> mine,
+  List<DeliveryDay> days,
+  Iterable<BakeryOrder> myOrders,
+  DateTime now,
+) {
+  final open = {for (final d in orderableDays(days, now)) d.day};
+  final ordered = orderedDates(myOrders);
+  return [
+    for (final r in mine)
+      if (open.contains(r.date) && !ordered.contains(r.date)) r
+  ]..sort((a, b) => a.date.compareTo(b.date));
+}
+
+/// Fechas (AAAA-MM-DD) en las que hay un pedido que no se canceló.
+Set<String> orderedDates(Iterable<BakeryOrder> orders) => {
+      for (final o in orders)
+        if (o.status != OrderStatus.cancelado) dayDateOf(o.deliveryDate)
+    };
+
+/// Quiénes ya hicieron su pedido para [date] (cualquier reparto de esa fecha,
+/// sin contar los cancelados). Para que el dueño vea quién falta.
+Set<String> customersWhoOrdered(String date, Iterable<BakeryOrder> orders) => {
+      for (final o in orders)
+        if (o.status != OrderStatus.cancelado && dayDateOf(o.deliveryDate) == date) o.customerId
+    };
+
+bool _samePlace(DayRequest r, DeliveryDay d) =>
+    r.place.isEmpty ? d.pickup == null : d.pickup?.name.trim().toLowerCase() == r.place.trim().toLowerCase();
+
+bool _inBand(String slot, RequestBand b) {
+  final m = slotMinute(slot);
+  return m >= b.start && m < b.end;
+}
+
+/// Qué reparto de esa fecha le toca: el del mismo lugar (a domicilio o el
+/// punto) que tenga horario en su franja; si no, el del mismo lugar; si no, el
+/// que caiga en su hora; si no, el primero. Null si esa fecha no se puede pedir.
+DeliveryDay? dayForRequest(DayRequest r, List<DeliveryDay> days, DateTime now) {
+  final same = orderableDays(days, now).where((d) => d.day == r.date).toList();
+  if (same.isEmpty) return null;
+  final b = bandFor(r.band);
+  bool fits(DeliveryDay d) => b != null && d.slots.any((s) => _inBand(s, b));
+  return same.where((d) => _samePlace(r, d) && fits(d)).firstOrNull ??
+      same.where((d) => _samePlace(r, d)).firstOrNull ??
+      same.where(fits).firstOrNull ??
+      same.first;
+}
+
+/// El horario que se deja puesto: el primero que empieza dentro de su franja.
+/// Null si ninguno cae ahí (entonces él lo elige).
+String? slotForRequest(DayRequest r, DeliveryDay day) {
+  final b = bandFor(r.band);
+  if (b == null) return null;
+  return day.slots.where((s) => _inBand(s, b)).firstOrNull;
+}
+
+/// El pan que pidió, ya con los productos del menú (por nombre). Se saltan los
+/// que ya no están o están agotados.
+List<(Product, int)> requestProducts(DayRequest r, Iterable<Product> products) {
+  final byName = {
+    for (final p in products)
+      if (p.available) p.name.trim().toLowerCase(): p
+  };
+  return [
+    for (final e in r.items.entries)
+      if (e.value > 0 && byName[e.key.trim().toLowerCase()] != null) (byName[e.key.trim().toLowerCase()]!, e.value),
+  ];
+}
+
+/// "10 Chocolatín · 2 Donas" de lo que pidió (vacío si no dijo qué pan).
+String requestItemsText(DayRequest r) =>
+    [for (final e in r.items.entries) if (e.value > 0) '${e.value} ${e.key}'].join(' · ');

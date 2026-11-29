@@ -469,3 +469,170 @@ class DayRequestCard extends StatelessWidget {
     );
   }
 }
+
+/// Lo que hace "Pedir esto": llenar el carrito y abrir el pedido con ese día.
+typedef OrderAsked = Future<void> Function(DayRequest request, DeliveryDay day, List<Product> products);
+
+/// Arriba del menú: "¡Abrimos el sábado 12 de diciembre como lo pediste!" con
+/// el botón "Pedir esto". Sale mientras ese día se pueda pedir y el cliente no
+/// haya hecho pedido para esa fecha. Una sugerencia no es un pedido: así el
+/// cliente lo confirma con un toque (forma de pago, dirección) y pasa por el
+/// cupo como cualquier pedido.
+class AskedDayReady extends StatefulWidget {
+  final AppUser user;
+  final List<Product> products;
+  final OrderAsked onOrder;
+  const AskedDayReady({super.key, required this.user, required this.products, required this.onOrder});
+
+  @override
+  State<AskedDayReady> createState() => _AskedDayReadyState();
+}
+
+class _AskedDayReadyState extends State<AskedDayReady> {
+  late final _mine = Repo.instance.myDayRequests(widget.user.uid);
+  late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
+  late final _orders = Repo.instance.myOrdersAll(widget.user.uid);
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<DayRequest>>(
+        stream: _mine,
+        builder: (context, mineSnap) => StreamBuilder<List<DeliveryDay>>(
+          stream: _days,
+          builder: (context, daysSnap) => StreamBuilder<List<BakeryOrder>>(
+            stream: _orders,
+            builder: (context, ordersSnap) {
+              final now = DateTime.now();
+              final days = daysSnap.data ?? const <DeliveryDay>[];
+              // Sin sus pedidos todavía no se sabe si ya pidió: mejor no mostrar nada.
+              final ready = !ordersSnap.hasData
+                  ? const <DayRequest>[]
+                  : readyToOrder(mineSnap.data ?? const [], days, ordersSnap.data!, now);
+              return AnimatedSize(
+                duration: Motion.of(context, Motion.medio),
+                curve: Motion.curva,
+                alignment: Alignment.topCenter,
+                child: Column(
+                  children: [
+                    for (final r in ready.take(2))
+                      if (dayForRequest(r, days, now) case final day?)
+                        AskedDayCard(
+                          request: r,
+                          day: day,
+                          onOrder: () => widget.onOrder(r, day, widget.products),
+                          onDrop: () => _drop(context, r),
+                        ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+  Future<void> _drop(BuildContext context, DayRequest r) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Ya no lo quieres?'),
+        content: Text('Quitamos tu sugerencia del ${dayLabel(r.date)}. Si cambias de opinión, '
+            'puedes pedir ese día desde el menú como siempre.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No, déjala')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, quitarla')),
+        ],
+      ),
+    );
+    if (ok == true) await Repo.instance.deleteDayRequest(r.id).catchError((_) {});
+  }
+}
+
+/// La tarjeta verde de un día que pidió y ya abrimos.
+class AskedDayCard extends StatelessWidget {
+  final DayRequest request;
+  final DeliveryDay day;
+  final VoidCallback onOrder;
+  final VoidCallback onDrop;
+  const AskedDayCard({
+    super.key,
+    required this.request,
+    required this.day,
+    required this.onOrder,
+    required this.onDrop,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final r = request;
+    final what = requestItemsText(r);
+    final slot = slotForRequest(r, day);
+    final when = slot != null
+        ? slotLabel(slot, minutes: day.slotMinutes)
+        : '${clockLabel(slotMinute(day.slots.first))} a '
+            '${clockLabel(slotMinute(day.slots.last) + day.slotMinutes)}';
+    final where = day.pickup == null ? 'a domicilio' : 'en ${day.pickup!.name}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: PanCard(
+        margin: EdgeInsets.zero,
+        color: Pan.salviaClara,
+        padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: const BoxDecoration(color: Pan.papel, shape: BoxShape.circle),
+                  alignment: Alignment.center,
+                  child: const Text('🎉', style: TextStyle(fontSize: 23, height: 1)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('¡Abrimos el ${dayLabel(r.date)} como lo pediste!', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 3),
+                      Text(
+                        [if (what.isNotEmpty) what, 'Entrega de $when, $where'].join('\n'),
+                        style: theme.textTheme.bodySmall!.copyWith(color: const Color(0xFF3D5A31)),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Ya no lo quiero',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: onDrop,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: HoneyButton(
+                icon: Icons.shopping_bag_rounded,
+                label: what.isEmpty ? 'Hacer mi pedido' : 'Pedir esto',
+                onPressed: onOrder,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(
+                'Todavía no es pedido: confírmalo aquí con un toque.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

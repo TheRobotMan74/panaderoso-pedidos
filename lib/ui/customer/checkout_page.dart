@@ -22,10 +22,14 @@ import 'addresses.dart';
 import 'flavor_picker.dart';
 
 /// Confirmar pedido: día, horario, forma de pago y captura de transferencia.
+/// [initialDate] y [initialSlot] llegan ya puestos cuando viene de "¡Abrimos el
+/// día que pediste!" (el cliente los puede cambiar).
 class CheckoutPage extends StatefulWidget {
   final AppUser user;
   final Cart cart;
-  const CheckoutPage({super.key, required this.user, required this.cart});
+  final String? initialDate;
+  final String? initialSlot;
+  const CheckoutPage({super.key, required this.user, required this.cart, this.initialDate, this.initialSlot});
 
   @override
   State<CheckoutPage> createState() => _CheckoutPageState();
@@ -33,8 +37,8 @@ class CheckoutPage extends StatefulWidget {
 
 class _CheckoutPageState extends State<CheckoutPage> {
   final _notes = TextEditingController();
-  String? _date;
-  String? _slot;
+  late String? _date = widget.initialDate;
+  late String? _slot = widget.initialDate == null ? null : widget.initialSlot;
   PaymentMethod _payment = PaymentMethod.transferencia;
   /// La captura elegida, ya leída (así sirve igual en Android y en la web del iPhone).
   Uint8List? _proof;
