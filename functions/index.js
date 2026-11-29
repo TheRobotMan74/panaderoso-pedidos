@@ -843,8 +843,9 @@ exports.limpiarPedidoBorrado = onDocumentDeleted('orders/{id}', async (event) =>
 // ---------------------------------------------------------------------------
 // Mover o editar un día de entrega (solo el dueño)
 // ---------------------------------------------------------------------------
-// Cambia la fecha y/o el horario de un día. Sus pedidos se pasan al día nuevo
-// (con su cupo) y a cada cliente con pedido pendiente le llega un aviso.
+// Cambia la fecha y/o el horario de un día. Sus pedidos pendientes se pasan al
+// día nuevo (con su cupo) y a cada cliente le llega un aviso. Los entregados y
+// cancelados se quedan donde estaban.
 const HORA_RE = /^\d{2}:\d{2}$/;
 
 async function esDueno(uid) {
@@ -910,6 +911,12 @@ exports.moverDia = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => 
     if (!dia.exists) throw new HttpsError('not-found', 'Ese día ya no existe.');
     const pedidos = await tx.get(db.collection('orders').where('deliveryDate', '==', from));
     if (from !== to) {
+      // Nunca se encima a otro reparto: la app escoge un id libre (fecha-2…).
+      // Si aquí ya hay uno, la lista del celular venía vieja.
+      if ((await tx.get(toRef)).exists) {
+        throw new HttpsError('already-exists',
+          `El ${diaBonito(to)} ya tiene ese reparto. Cierra esta ventana y vuelve a intentarlo.`);
+      }
       const ocupado = await tx.get(db.collection('orders').where('deliveryDate', '==', to));
       if (ocupado.docs.some((o) => PENDIENTES.includes(o.get('status')))) {
         throw new HttpsError('failed-precondition',
@@ -928,6 +935,9 @@ exports.moverDia = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => 
     }
 
     for (const o of pedidos.docs) {
+      // Lo ya entregado (o cancelado) ya pasó: se queda en su fecha y su hora.
+      // Si el día se va, esos pedidos se van solos al Historial.
+      if (!PENDIENTES.includes(o.get('status'))) continue;
       const slot = horarioNuevo(o.get('slot'), antes, slots);
       if (from === to && slot === o.get('slot') && minutosAntes === slotMinutes) continue;
       if (from === to && slot === o.get('slot')) {
@@ -943,9 +953,7 @@ exports.moverDia = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => 
         movedFrom: { date: from, slot: o.get('slot'), slotMinutes: minutosAntes },
         movedAt: FieldValue.serverTimestamp(),
       });
-      if (PENDIENTES.includes(o.get('status'))) {
-        avisos.push({ uid: o.get('customerId'), slot });
-      }
+      avisos.push({ uid: o.get('customerId'), slot });
     }
   });
 
