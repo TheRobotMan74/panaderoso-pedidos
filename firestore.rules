@@ -198,6 +198,45 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
+    // Chat directo de cada cliente con el dueño. El id es el uid del cliente.
+    // Los mensajes los escribe la app directo (así salen aunque no haya señal y se
+    // suben después); el resumen de la conversación (último mensaje, cuántos sin
+    // leer) lo pone el servidor (functions/index.js → avisoMensajeChat).
+    // Nada se cambia ni se borra desde la app: queda todo el historial.
+    match /chats/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      // Cada lado solo marca "ya lo leí" (quita su numerito y el otro ve "Visto").
+      allow update: if (signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['unreadCustomer', 'customerReadAt'])
+          && request.resource.data.unreadCustomer == 0
+          && request.resource.data.customerReadAt == request.time)
+        || (isOwner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadOwner', 'ownerReadAt'])
+          && request.resource.data.unreadOwner == 0
+          && request.resource.data.ownerReadAt == request.time);
+      allow create, delete: if false;
+
+      match /messages/{msg} {
+        allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+        // El cliente escribe en su propio chat (la tablet del mercadito no); el dueño en cualquiera.
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['from', 'text', 'by', 'at'])
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.at == request.time
+          && ((request.resource.data.from == 'cliente'
+                && request.auth.uid == uid
+                && exists(/databases/$(database)/documents/users/$(uid))
+                && !isCaja()
+                && !isOwner())
+            || (request.resource.data.from == 'dueno' && isOwner()));
+        allow update, delete: if false;
+      }
+    }
+
     match /orders/{id} {
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid || isOwner());
 

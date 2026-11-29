@@ -13,6 +13,7 @@ import '../promo_widgets.dart';
 import '../status_chip.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../chat/chat_page.dart' show openCustomerChat;
 import 'addresses.dart';
 import 'tracking_page.dart';
 
@@ -217,6 +218,11 @@ class _OrderCard extends StatelessWidget {
     }
   }
 
+  /// Lo que ya sale escrito en el chat al tocar "Mandar mensaje" en el pedido.
+  String _chatDraft() =>
+      'Te escribo por mi pedido del ${dayLabel(order.deliveryDate)} '
+      '(${slotLabel(order.slot, minutes: order.slotMinutes)}): ';
+
   Future<void> _openWhatsApp(BuildContext context) async {
     final o = order;
     final text = 'Hola Panaderoso 🐻, soy ${o.customerName}. Te escribo por mi pedido del '
@@ -358,15 +364,24 @@ class _OrderCard extends StatelessWidget {
               ),
             ),
           ],
-          if (!past && whatsapp.isNotEmpty) ...[
+          if (!past) ...[
             const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => _openWhatsApp(context),
-                icon: const Icon(Icons.chat_rounded, size: 20),
-                label: const Text('Escríbenos por WhatsApp'),
-              ),
+            // Dudas del pedido: chat de la app (con el pedido ya escrito) o WhatsApp.
+            Wrap(
+              spacing: 4,
+              children: [
+                TextButton.icon(
+                  onPressed: () => openCustomerChat(context, o.customerId, draft: _chatDraft()),
+                  icon: const Icon(Icons.forum_rounded, size: 20),
+                  label: const Text('Mandar mensaje'),
+                ),
+                if (whatsapp.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => _openWhatsApp(context),
+                    icon: const Icon(Icons.chat_rounded, size: 20),
+                    label: const Text('Escríbenos por WhatsApp'),
+                  ),
+              ],
             ),
           ],
           if (canTrack) ...[

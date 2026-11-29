@@ -1017,3 +1017,85 @@ class MarketSale {
         pending: pending,
       );
 }
+
+/// Chat directo cliente ↔ dueño: una conversación por cliente (`chats/<uid del cliente>`).
+/// El resumen (último mensaje, cuántos sin leer) lo escribe el servidor cada vez
+/// que llega un mensaje (functions/index.js → avisoMensajeChat). Cada lado solo
+/// marca "ya lo leí".
+class ChatThread {
+  /// Es el uid del cliente.
+  final String customerId;
+  final String customerName;
+  final String phone;
+  final String lastText;
+
+  /// true = el último mensaje lo mandó el dueño.
+  final bool lastFromOwner;
+  final DateTime? lastAt;
+
+  /// Mensajes del cliente que el dueño no ha visto, y al revés.
+  final int unreadOwner;
+  final int unreadCustomer;
+
+  /// Hasta cuándo leyó cada quien (para el "Visto").
+  final DateTime? ownerReadAt;
+  final DateTime? customerReadAt;
+
+  const ChatThread({
+    required this.customerId,
+    this.customerName = '',
+    this.phone = '',
+    this.lastText = '',
+    this.lastFromOwner = false,
+    this.lastAt,
+    this.unreadOwner = 0,
+    this.unreadCustomer = 0,
+    this.ownerReadAt,
+    this.customerReadAt,
+  });
+
+  factory ChatThread.fromMap(String id, Map<String, dynamic> m) => ChatThread(
+        customerId: id,
+        customerName: m['customerName'] as String? ?? '',
+        phone: m['phone'] as String? ?? '',
+        lastText: m['lastText'] as String? ?? '',
+        lastFromOwner: m['lastFrom'] == 'dueno',
+        lastAt: _toDate(m['lastAt']),
+        unreadOwner: (m['unreadOwner'] as num?)?.toInt() ?? 0,
+        unreadCustomer: (m['unreadCustomer'] as num?)?.toInt() ?? 0,
+        ownerReadAt: _toDate(m['ownerReadAt']),
+        customerReadAt: _toDate(m['customerReadAt']),
+      );
+}
+
+/// Un mensaje del chat (`chats/<uid>/messages/<id>`). Nadie lo cambia ni lo borra:
+/// así queda todo el historial.
+class ChatMessage {
+  final String id;
+
+  /// true = lo mandó el dueño; false = el cliente.
+  final bool fromOwner;
+  final String text;
+
+  /// Hora del servidor. Null mientras no se ha subido (sin señal).
+  final DateTime? at;
+
+  /// Todavía está en el celular, esperando señal para subirse.
+  final bool pending;
+
+  const ChatMessage({
+    required this.id,
+    required this.fromOwner,
+    required this.text,
+    this.at,
+    this.pending = false,
+  });
+
+  factory ChatMessage.fromMap(String id, Map<String, dynamic> m, {bool pending = false}) => ChatMessage(
+        id: id,
+        fromOwner: m['from'] == 'dueno',
+        text: m['text'] as String? ?? '',
+        at: _toDate(m['at']),
+        pending: pending,
+      );
+}

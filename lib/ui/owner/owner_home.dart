@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../logic/chat.dart';
 import '../../logic/day_requests.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../chat/chat_inbox_page.dart';
+import '../chat/chat_page.dart';
 import '../market/market_banner.dart';
 import '../market/market_owner_page.dart';
 import '../theme.dart';
@@ -40,7 +43,28 @@ class _OwnerHomeState extends State<OwnerHome> {
   late final _marketOpen =
       Repo.instance.openMarket().map((m) => m != null).handleError((_) {}).asBroadcastStream();
 
+  /// Cuántos clientes escribieron y no has leído (el numerito del chat).
+  late final _unreadChats =
+      Repo.instance.allChats().map(chatsWithUnread).handleError((_) {}).asBroadcastStream();
+
   final _contentKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // Tocar el aviso de "mensaje de un cliente" abre esa conversación.
+    Push.onChatTap = _openChatFromPush;
+  }
+
+  void _openChatFromPush(String customerId) {
+    if (mounted) openOwnerChat(context, customerId);
+  }
+
+  @override
+  void dispose() {
+    if (Push.onChatTap == _openChatFromPush) Push.onChatTap = null;
+    super.dispose();
+  }
 
   static const _titles = ['Pedidos', 'Demanda', 'Días de entrega', 'Productos', 'Ajustes'];
 
@@ -152,10 +176,23 @@ class _OwnerHomeState extends State<OwnerHome> {
             onPressed: () =>
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SendMessagePage())),
           ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () => signOutAndForgetPush(),
+          // Chat con clientes (conversaciones de uno a uno). "Cerrar sesión" está
+          // al final de Ajustes, para que quepan los íconos en el celular.
+          StreamBuilder<int>(
+            stream: _unreadChats,
+            builder: (context, snap) {
+              final n = snap.data ?? 0;
+              return IconButton(
+                tooltip: 'Chat con clientes',
+                icon: Badge(
+                  isLabelVisible: n > 0,
+                  label: Text('$n'),
+                  child: const Icon(Icons.forum_rounded),
+                ),
+                onPressed: () => Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => const ChatInboxPage())),
+              );
+            },
           ),
           const SizedBox(width: 4),
         ],

@@ -7,6 +7,7 @@ import '../../services/repo.dart';
 import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../chat/chat_page.dart' show openCustomerChat;
 import 'my_orders_page.dart' show whatsAppUrl;
 
 /// Lo que sale si en Ajustes no hay nombre o WhatsApp.
@@ -33,9 +34,12 @@ String initialsOf(String name) {
 }
 
 /// Al final del menú de los clientes: con quién hablar, con su número y los botones
-/// de WhatsApp y Llamar. El nombre y el número salen de Ajustes → Contacto.
+/// de mandar mensaje (chat de la app), WhatsApp y Llamar. El nombre y el número
+/// salen de Ajustes → Contacto.
 class ContactCard extends StatelessWidget {
-  const ContactCard({super.key});
+  /// El cliente (para abrir su chat). Null = sin botón de mensaje.
+  final String? uid;
+  const ContactCard({super.key, this.uid});
 
   @override
   Widget build(BuildContext context) => StreamBuilder<AppConfig>(
@@ -43,6 +47,7 @@ class ContactCard extends StatelessWidget {
         builder: (context, snap) => ContactCardView(
           name: contactNameOf(snap.data),
           phone: contactPhoneOf(snap.data),
+          onChat: uid == null ? null : () => openCustomerChat(context, uid!),
         ),
       );
 }
@@ -50,10 +55,16 @@ class ContactCard extends StatelessWidget {
 class ContactCardView extends StatelessWidget {
   final String name;
   final String phone;
-  const ContactCardView({super.key, required this.name, required this.phone});
+
+  /// Abre el chat de la app. Null = sin ese botón.
+  final VoidCallback? onChat;
+  const ContactCardView({super.key, required this.name, required this.phone, this.onChat});
 
   /// En pantallas anchas (tablet, plegable abierto, compu) los botones van a un lado.
   static const anchoEnUnRenglon = 560.0;
+
+  /// Con el botón de mensaje son tres botones: hace falta más ancho para el renglón.
+  static const anchoEnUnRenglonConChat = 720.0;
 
   /// Menos que esto (celulares muy angostos) y los botones van uno abajo del otro.
   static const anchoBotonesJuntos = 290.0;
@@ -148,6 +159,14 @@ class ContactCardView extends StatelessWidget {
       ],
     );
     const pad = EdgeInsets.symmetric(horizontal: 14, vertical: 14);
+    final chat = onChat == null
+        ? null
+        : FilledButton.icon(
+            style: FilledButton.styleFrom(padding: pad),
+            onPressed: onChat,
+            icon: const Icon(Icons.forum_rounded, size: 20),
+            label: const Text('Mandar mensaje', maxLines: 1, softWrap: false),
+          );
     final whatsApp = FilledButton.icon(
       style: FilledButton.styleFrom(backgroundColor: Pan.salvia, padding: pad),
       onPressed: () => _whatsApp(context),
@@ -166,11 +185,12 @@ class ContactCardView extends StatelessWidget {
       child: LayoutBuilder(builder: (context, c) {
         // Pantalla ancha (tablet, plegable abierto, compu): todo en un renglón y
         // cada botón mide lo que su texto.
-        if (c.maxWidth >= anchoEnUnRenglon) {
+        if (c.maxWidth >= (chat == null ? anchoEnUnRenglon : anchoEnUnRenglonConChat)) {
           return Row(
             children: [
               Expanded(child: who),
               const SizedBox(width: 16),
+              if (chat != null) ...[chat, const SizedBox(width: 10)],
               whatsApp,
               const SizedBox(width: 10),
               call,
@@ -185,6 +205,8 @@ class ContactCardView extends StatelessWidget {
           children: [
             who,
             const SizedBox(height: 14),
+            // El chat de la app va primero y a todo lo ancho: es lo más fácil.
+            if (chat != null) ...[chat, const SizedBox(height: 8)],
             if (narrow) ...[
               whatsApp,
               const SizedBox(height: 8),

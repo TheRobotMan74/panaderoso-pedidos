@@ -7,6 +7,7 @@ import '../../logic/customers.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../chat/chat_page.dart' show ChatPage;
 import '../customer/my_orders_page.dart' show whatsAppUrl;
 import '../format.dart';
 import '../theme.dart';
@@ -522,6 +523,23 @@ class _CustomerDetail extends StatelessWidget {
               label: 'Mandarle un aviso',
               icon: Icons.notifications_active_rounded,
               onPressed: onMessage,
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.forum_rounded),
+                label: const Text('Abrir chat con este cliente'),
+                onPressed: () {
+                  // La hoja se cierra y se abre el chat en el mismo navegador.
+                  final nav = Navigator.of(context);
+                  nav.pop();
+                  nav.push(MaterialPageRoute<void>(
+                    builder: (_) =>
+                        ChatPage(customerId: c.uid, asOwner: true, customerName: c.name, phone: c.phone),
+                  ));
+                },
+              ),
             ),
           ],
         ),
