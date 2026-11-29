@@ -32,12 +32,26 @@ const _open = DeliveryDay(date: _today, open: true, slots: ['16:00']);
 void main() {
   group('dayFinished', () {
     test('un día que ya pasó siempre se archiva', () {
-      expect(dayFinished('2026-11-20', [_o('2026-11-20', status: OrderStatus.recibido)], today: _today, days: {}),
+      expect(
+          dayFinished('2026-11-20', [_o('2026-11-20', status: OrderStatus.recibido)],
+              today: _today, days: {}),
           isTrue);
     });
 
-    test('un día futuro nunca', () {
-      expect(dayFinished('2026-11-25', [_o('2026-11-25')], today: _today, days: {}), isFalse);
+    test('un día que viene: solo si ya se entregó todo y el día ya no recibe pedidos', () {
+      const fut = '2026-11-25';
+      const futOpen = DeliveryDay(date: fut, open: true, slots: ['16:00']);
+      const futClosed = DeliveryDay(date: fut, open: true, slots: ['16:00'], closed: true);
+      // Entregaste antes y quitaste el día (o ya saliste a repartir): ya no estorba en Pedidos.
+      expect(dayFinished(fut, [_o(fut)], today: _today, days: {}), isTrue);
+      expect(dayFinished(fut, [_o(fut)], today: _today, days: {fut: futClosed}), isTrue);
+      // Sigue abierto: puede llegar otro pedido.
+      expect(dayFinished(fut, [_o(fut)], today: _today, days: {fut: futOpen}), isFalse);
+      // Falta entregar, o todavía no cargan los días.
+      expect(dayFinished(fut, [_o(fut, status: OrderStatus.recibido)], today: _today, days: {}), isFalse);
+      expect(dayFinished(fut, [_o(fut)], today: _today, days: {}, daysLoaded: false), isFalse);
+      // Un segundo reparto (fecha-2) se ve por su propio id.
+      expect(dayFinished('$fut-2', [_o('$fut-2')], today: _today, days: {fut: futOpen}), isTrue);
     });
 
     test('hoy: todo entregado y ya se salió a repartir', () {

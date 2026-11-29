@@ -46,6 +46,8 @@ void main() {
       dayFinished('2026-11-25-2', [o], today: '2026-11-25', days: {'2026-11-25-2': closed}),
       isTrue,
     );
-    expect(dayFinished('2026-11-26-2', [o], today: '2026-11-25', days: const {}), isFalse);
+    // Un reparto de otro día que sigue abierto no se archiva (puede llegar otro pedido).
+    const open = DeliveryDay(date: '2026-11-26-2', open: true, slots: ['07:45']);
+    expect(dayFinished('2026-11-26-2', [o], today: '2026-11-25', days: {'2026-11-26-2': open}), isFalse);
   });
 }

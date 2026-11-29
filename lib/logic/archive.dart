@@ -5,12 +5,14 @@ import '../models.dart';
 ///
 /// Un día ya está "terminado" cuando:
 /// - su fecha ya pasó, o
-/// - es hoy, ya se entregó todo (sin contar cancelados) y el día ya no recibe
-///   pedidos: ya se salió a repartir (día cerrado) o el día se quitó de Días.
-///   Si el día sigue abierto puede llegar otro pedido, así que no se archiva.
+/// - (hoy o un día que viene) ya se entregó todo (sin contar cancelados) y el
+///   día ya no recibe pedidos: ya se salió a repartir (día cerrado) o el día se
+///   quitó de Días. Si el día sigue abierto puede llegar otro pedido, así que no
+///   se archiva. Cuenta también para días que vienen: si entregaste antes (el
+///   sábado lo del domingo), no se queda atorado en Pedidos hasta que pase.
 ///
 /// [days] son los días de entrega por fecha. Si todavía no cargan
-/// ([daysLoaded] = false) no se archiva nada de hoy, para no parpadear.
+/// ([daysLoaded] = false) no se archiva nada de hoy en adelante, para no parpadear.
 bool dayFinished(
   String date,
   Iterable<BakeryOrder> dayOrders, {
@@ -21,7 +23,7 @@ bool dayFinished(
   // [date] es el id del reparto ("2026-11-25" o "2026-11-25-2"): se compara su fecha.
   final c = (date.length > 10 ? date.substring(0, 10) : date).compareTo(today);
   if (c < 0) return true;
-  if (c > 0 || !daysLoaded) return false;
+  if (!daysLoaded) return false;
   final live = dayOrders.where((o) => o.status != OrderStatus.cancelado).toList();
   if (live.isEmpty) return false;
   if (live.any((o) => o.status != OrderStatus.entregado)) return false;
