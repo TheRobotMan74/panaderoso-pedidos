@@ -19,6 +19,7 @@ import '../stock_widgets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../chat/chat_page.dart';
+import 'bear_secret.dart';
 import 'checkout_page.dart';
 import 'contact_card.dart';
 import 'day_request_sheet.dart';
@@ -42,6 +43,9 @@ class _CustomerHomeState extends State<CustomerHome> {
   /// Al girar o desdoblar, el contenido se "muda" entre la barra de abajo y la de
   /// un lado sin volver a empezar (no se pierde dónde ibas en la lista).
   final _contentKey = GlobalKey();
+
+  /// El secreto del oso (agitar el celular o tocar 7 veces "Panaderoso").
+  final _secret = GlobalKey<BearSecretState>();
 
   @override
   void initState() {
@@ -136,12 +140,17 @@ class _CustomerHomeState extends State<CustomerHome> {
         ],
       )),
     );
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(
         toolbarHeight: 64,
-        title: AnimatedCount(
-          _tab == 0 ? 'Panaderoso' : 'Mis pedidos',
-          style: Theme.of(context).appBarTheme.titleTextStyle,
+        // Tocarlo 7 veces seguidas saca al oso con un chiste.
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _secret.currentState?.tap(),
+          child: AnimatedCount(
+            _tab == 0 ? 'Panaderoso' : 'Mis pedidos',
+            style: Theme.of(context).appBarTheme.titleTextStyle,
+          ),
         ),
         actions: [
           ChatButton(uid: widget.user.uid),
@@ -230,6 +239,8 @@ class _CustomerHomeState extends State<CustomerHome> {
               ],
             ),
     );
+    // Agitar el celular (o los 7 toques) saca al oso con un chiste de pan.
+    return BearSecret(key: _secret, child: scaffold);
   }
 
   static const _dests = [
