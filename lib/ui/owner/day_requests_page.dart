@@ -4,6 +4,7 @@ import '../../logic/day_requests.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../chat/chat_page.dart';
 import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
@@ -24,6 +25,9 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
   late final _requests = Repo.instance.allDayRequests();
   late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
   late final _dismissed = Repo.instance.dismissedRequestDays();
+
+  /// Para ver quién ya hizo su pedido en los días que abriste.
+  late final _orders = Repo.instance.ordersFrom(dateKey(DateTime.now()));
 
   /// Las que eran nuevas al abrir la pantalla siguen con su etiqueta "Nueva".
   final _newIds = <String>{};
@@ -48,7 +52,9 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
           stream: _days,
           builder: (context, daysSnap) => StreamBuilder<Map<String, DateTime>>(
             stream: _dismissed,
-            builder: (context, dismissedSnap) {
+            builder: (context, dismissedSnap) => StreamBuilder<List<BakeryOrder>>(
+            stream: _orders,
+            builder: (context, ordersSnap) {
               if (snap.hasError) {
                 return EmptyState(title: 'No cargaron las sugerencias', message: '${snap.error}');
               }
@@ -93,6 +99,7 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
                       day: g,
                       most: most,
                       status: requestStatus(g, days, now),
+                      ordered: ordersSnap.hasData ? customersWhoOrdered(g.date, ordersSnap.data!) : null,
                       dismissed: isDismissed(g, dismissed),
                       newIds: _newIds,
                       onOpen: () => widget.onOpenDay(context, g),
@@ -104,6 +111,7 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
                 },
               );
             },
+          ),
           ),
         ),
       ),
@@ -159,6 +167,10 @@ class RequestedDayCard extends StatelessWidget {
   /// Si ya lo abriste y si ya les avisaste.
   final RequestStatus status;
 
+  /// Quiénes ya hicieron su pedido para ese día (null = todavía no se sabe).
+  /// Una sugerencia no es pedido: al avisarles, cada quien pide desde su app.
+  final Set<String>? ordered;
+
   /// Lo quitaste de la tarjeta amarilla de "Días de entrega".
   final bool dismissed;
   final Set<String> newIds;
@@ -171,6 +183,7 @@ class RequestedDayCard extends StatelessWidget {
     required this.most,
     required this.onOpen,
     this.status = RequestStatus.porAbrir,
+    this.ordered,
     this.dismissed = false,
     this.newIds = const {},
     this.onDismiss,
@@ -189,6 +202,13 @@ class RequestedDayCard extends StatelessWidget {
     final g = day;
     final isNew = g.requests.any((r) => !r.seen || newIds.contains(r.id));
     final pending = g.pending.length;
+    // Ya abierto: quién ya pidió y quién falta.
+    final ordered = status == RequestStatus.porAbrir ? null : this.ordered;
+    final missing = [
+      if (ordered != null)
+        for (final r in g.requests)
+          if (!ordered.contains(r.customerId)) r.customerName.isEmpty ? 'Cliente' : r.customerName,
+    ];
     return PanCard(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -282,9 +302,29 @@ class RequestedDayCard extends StatelessWidget {
                               if (r.note.isNotEmpty)
                                 Text('“${r.note}”',
                                     style: theme.textTheme.bodySmall!.copyWith(fontStyle: FontStyle.italic)),
+                              if (ordered != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    ordered.contains(r.customerId)
+                                        ? '🛍️ Ya hizo su pedido'
+                                        : '⏳ Todavía no hace su pedido',
+                                    style: theme.textTheme.bodySmall!.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: ordered.contains(r.customerId) ? Pan.salvia : Pan.caramelo,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
+                        if (ordered != null && !ordered.contains(r.customerId))
+                          IconButton(
+                            tooltip: 'Escribirle',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+                            onPressed: () => openOwnerChat(context, r.customerId, name: r.customerName),
+                          ),
                         IconButton(
                           tooltip: 'Borrar',
                           visualDensity: VisualDensity.compact,
@@ -331,6 +371,21 @@ class RequestedDayCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall!.copyWith(color: Pan.salvia),
               ),
           },
+          // Una sugerencia no es pedido: quién falta de pedir, sin abrir "Quiénes".
+          if (ordered != null && g.customers > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              missing.isEmpty
+                  ? (g.customers == 1 ? '🛍️ Ya hizo su pedido.' : '🛍️ Todos ya hicieron su pedido.')
+                  : '⏳ Todavía no ${missing.length == 1 ? 'pide' : 'piden'}'
+                      '${g.customers == 1 ? '' : ' (${missing.length} de ${g.customers})'}: ${missing.join(', ')}. '
+                      'La sugerencia no es pedido: cada quien lo confirma en su app.',
+              style: theme.textTheme.bodySmall!.copyWith(
+                fontWeight: FontWeight.w700,
+                color: missing.isEmpty ? Pan.salvia : Pan.caramelo,
+              ),
+            ),
+          ],
           if (dismissed && status != RequestStatus.atendido) ...[
             const SizedBox(height: 4),
             Row(

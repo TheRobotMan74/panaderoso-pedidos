@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../logic/cart.dart';
 import '../../logic/chat.dart';
+import '../../logic/day_requests.dart';
 import '../../logic/schedule.dart';
 import '../../logic/stock.dart';
 import '../../models.dart';
@@ -65,12 +66,58 @@ class _CustomerHomeState extends State<CustomerHome> {
     super.dispose();
   }
 
+  /// El día (y la hora) que pidió y ya abrimos: el pedido se abre con ellos puestos.
+  String? _askedDate;
+  String? _askedSlot;
+
   void _openCheckout() async {
     final placed = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => CheckoutPage(user: widget.user, cart: _cart)),
+      MaterialPageRoute(
+        builder: (_) => CheckoutPage(
+          user: widget.user,
+          cart: _cart,
+          initialDate: _askedDate,
+          initialSlot: _askedSlot,
+        ),
+      ),
     );
-    if (placed == true && mounted) setState(() => _tab = 1);
+    if (placed == true && mounted) {
+      setState(() {
+        _tab = 1;
+        _askedDate = null;
+        _askedSlot = null;
+      });
+    }
+  }
+
+  /// "Pedir esto" de la tarjeta "¡Abrimos el día que pediste!": llena el carrito
+  /// con el pan que sugirió y abre el pedido con el día y la hora puestos. Los
+  /// panes con sabores abren su hojita para que elija (si solo hay un sabor, va ese).
+  Future<void> _orderAsked(DayRequest r, DeliveryDay day, List<Product> products) async {
+    _askedDate = day.date;
+    _askedSlot = slotForRequest(r, day);
+    final items = requestProducts(r, products);
+    for (final (p, n) in items) {
+      if (!p.hasFlavors) {
+        _cart.setQty(p, n);
+      } else if (p.flavors.length == 1) {
+        _cart.setFlavorQty(p, p.flavors.first, n);
+      }
+    }
+    for (final (p, _) in items) {
+      if (p.hasFlavors && p.flavors.length > 1 && _cart.qtyOf(p.id) == 0 && mounted) {
+        await showFlavorSheet(context, p, _cart);
+      }
+    }
+    if (!mounted) return;
+    if (_cart.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Elige tu pan aquí abajo. Ya te dejamos puesto el ${dayLabel(r.date)}.'),
+      ));
+      return;
+    }
+    _openCheckout();
   }
 
   void _openMenu(String v) {
@@ -110,7 +157,7 @@ class _CustomerHomeState extends State<CustomerHome> {
           Positioned.fill(
             child: FadeThroughSwitcher(
               child: _tab == 0
-                  ? _Catalog(key: const ValueKey('pan'), cart: _cart, user: widget.user)
+                  ? _Catalog(key: const ValueKey('pan'), cart: _cart, user: widget.user, onOrderAsked: _orderAsked)
                   : MyOrdersPage(
                       key: const ValueKey('pedidos'),
                       uid: widget.user.uid,
@@ -416,7 +463,8 @@ class _CartBarState extends State<_CartBar> with SingleTickerProviderStateMixin 
 class _Catalog extends StatelessWidget {
   final Cart cart;
   final AppUser user;
-  const _Catalog({super.key, required this.cart, required this.user});
+  final OrderAsked onOrderAsked;
+  const _Catalog({super.key, required this.cart, required this.user, required this.onOrderAsked});
 
   @override
   Widget build(BuildContext context) {
@@ -447,7 +495,11 @@ class _Catalog extends StatelessWidget {
               padding: pad,
               itemCount: rows + 2,
               itemBuilder: (context, i) {
-                if (i == 0) return FadeSlideIn(child: _Welcome(name: first, user: user));
+                if (i == 0) {
+                  return FadeSlideIn(
+                    child: _Welcome(name: first, user: user, products: products, onOrderAsked: onOrderAsked),
+                  );
+                }
                 if (i == rows + 1) {
                   // Al final del menú: reseñas escogidas por el dueño, "Sugiere un pan"
                   // y el contacto (nombre y número para escribir o llamar).
@@ -497,7 +549,9 @@ class _Catalog extends StatelessWidget {
 class _Welcome extends StatelessWidget {
   final String name;
   final AppUser user;
-  const _Welcome({required this.name, required this.user});
+  final List<Product> products;
+  final OrderAsked onOrderAsked;
+  const _Welcome({required this.name, required this.user, required this.products, required this.onOrderAsked});
 
   @override
   Widget build(BuildContext context) {
@@ -555,6 +609,7 @@ class _Welcome extends StatelessWidget {
               ],
             ),
           ),
+          AskedDayReady(user: user, products: products, onOrder: onOrderAsked),
           ReviewPrompt(user: user),
           LoyaltyCardView(uid: user.uid),
           const _NextDayStock(),
