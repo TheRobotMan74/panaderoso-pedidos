@@ -53,6 +53,8 @@ dependencies:
   # Versión web (iPhone): buscar direcciones y leer datos del navegador.
   http: ^1.6.0
   web: ^1.1.1
+  # Leer el sensor de movimiento de Android directo (secreto del oso), sin plugins.
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:
