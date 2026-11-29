@@ -2,6 +2,7 @@
 // - Pedido nuevo → aviso al dueño (tema "dueno").
 // - Cambio de estado → aviso al cliente que hizo el pedido.
 // - Repartidor cerca → aviso al cliente (una sola vez por pedido).
+// - Mensaje del chat → aviso al dueño (si escribe un cliente) o al cliente (si contesta el dueño).
 // Cupos de pan por día:
 // - hacerPedido: el cliente pide por aquí; se revisa el cupo y se aparta en un solo paso.
 // - recontarCupo*: cuando un pedido se cancela, se borra o cambia, se recuenta el día.
@@ -224,7 +225,9 @@ function tokenMuerto(error) {
 // por lo menos uno. Limpia los tokens que ya no sirven y, si no le queda ninguno,
 // marca pushOk = false para que el dueño vea 🔕 (la app lo vuelve a poner en true
 // sola en cuanto el cliente la abre con los avisos prendidos).
-async function avisarCliente(uid, title, body) {
+// extra (opcional): { data, tag } → datos para la app (p. ej. abrir el chat al tocar el aviso)
+// y "tag" de Android (los avisos con el mismo tag se reemplazan en vez de amontonarse).
+async function avisarCliente(uid, title, body, extra = {}) {
   const userRef = getFirestore().collection('users').doc(uid);
   const user = await userRef.get();
   if (!user.exists) return false;
@@ -237,7 +240,11 @@ async function avisarCliente(uid, title, body) {
     const res = await getMessaging().sendEachForMulticast({
       tokens,
       notification: { title, body },
-      android: { priority: 'high', notification: { sound: 'default' } },
+      ...(extra.data ? { data: extra.data } : {}),
+      android: {
+        priority: 'high',
+        notification: { sound: 'default', ...(extra.tag ? { tag: extra.tag } : {}) },
+      },
       // Versión web (iPhone): el ícono del oso y, al tocar el aviso, abrir la app.
       webpush: {
         notification: { icon: `${PAGINA_WEB}/icons/Icon-192.png` },
@@ -1118,9 +1125,74 @@ exports.mandarMensaje = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req
 });
 
 // ---------------------------------------------------------------------------
+// Chat directo cliente ↔ dueño
+// ---------------------------------------------------------------------------
+// Cada cliente tiene una conversación: chats/{uid del cliente}, con sus mensajes en
+// chats/{uid}/messages. La app escribe el mensaje directo (así sale luego luego y,
+// sin señal, se sube después); las reglas revisan quién escribe (firestore.rules).
+// Aquí, al llegar cada mensaje: se pone al día el resumen de la conversación
+// (último mensaje, cuántos sin leer, nombre y teléfono del cliente) y se avisa al otro.
+// Nada se borra: queda todo el historial (solo se borra si el cliente borra su cuenta).
+const MAX_RESUMEN_CHAT = 200;
+
+exports.avisoMensajeChat = onDocumentCreated('chats/{uid}/messages/{id}', async (event) => {
+  const m = event.data?.data();
+  if (!m) return;
+  const { uid, id } = event.params;
+  const delDueno = m.from === 'dueno';
+  const texto = String(m.text || '').trim();
+  if (!texto) return;
+  const db = getFirestore();
+  const chatRef = db.collection('chats').doc(uid);
+  const usuario = await db.collection('users').doc(uid).get();
+  const nombre = String(usuario.get('name') || '').trim() || 'Cliente';
+  const at = m.at || FieldValue.serverTimestamp();
+
+  // En una transacción, para que dos mensajes seguidos no se pisen el "último mensaje"
+  // y para no contar dos veces el mismo si esta función corre de nuevo.
+  const nuevo = await db.runTransaction(async (tx) => {
+    const chat = await tx.get(chatRef);
+    if ((chat.get('contados') || []).includes(id)) return false;
+    const antes = chat.get('lastAt');
+    const esElUltimo = !antes || !m.at || antes.toMillis() <= m.at.toMillis();
+    const cambios = {
+      customerId: uid,
+      customerName: nombre,
+      phone: String(usuario.get('phone') || ''),
+      [delDueno ? 'unreadCustomer' : 'unreadOwner']: FieldValue.increment(1),
+      // Los últimos ids ya contados (para no repetir).
+      contados: [...(chat.get('contados') || []), id].slice(-20),
+    };
+    if (esElUltimo) {
+      cambios.lastText = texto.slice(0, MAX_RESUMEN_CHAT);
+      cambios.lastFrom = delDueno ? 'dueno' : 'cliente';
+      cambios.lastAt = at;
+    }
+    tx.set(chatRef, cambios, { merge: true });
+    return true;
+  });
+  if (!nuevo) return;
+
+  const cuerpo = texto.length > 180 ? `${texto.slice(0, 177)}…` : texto;
+  if (delDueno) {
+    const config = (await db.collection('config').doc('app').get()).data() || {};
+    const quien = String(config.contactName || '').trim() || 'Panaderoso';
+    await avisarCliente(uid, `💬 ${quien}`, cuerpo, { data: { tipo: 'chat', chat: uid }, tag: 'chat' });
+  } else {
+    await getMessaging().send({
+      topic: 'dueno',
+      notification: { title: `💬 ${nombre}`, body: cuerpo },
+      data: { tipo: 'chat', chat: uid },
+      android: { priority: 'high', notification: { sound: 'default', tag: `chat-${uid}` } },
+    }).catch((e) => logger.warn('aviso de chat al dueño', e));
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Borrar la cuenta (lo pide Google Play: el cliente la puede borrar desde la app).
 // Se borra: la cuenta (correo y contraseña), sus datos (nombre, teléfono, direcciones,
-// avisos), sus reseñas, sus ideas de pan, los días que sugirió y sus fotos (reseñas y capturas de pago).
+// avisos), sus reseñas, sus ideas de pan, los días que sugirió, su chat con el dueño
+// y sus fotos (reseñas y capturas de pago).
 // Se queda, sin nombre ni teléfono ni dirección: lo vendido en sus pedidos pasados
 // (panes, montos y fecha) para las cuentas de la panadería, y la marca de "ya recibió
 // el pan de bienvenida" de su domicilio para que la promoción no se repita.
@@ -1162,6 +1234,10 @@ exports.borrarCuenta = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req)
   }
   escritor.delete(db.collection('users').doc(uid));
   await escritor.close();
+
+  // Su chat con el dueño (la conversación y todos sus mensajes).
+  await db.recursiveDelete(db.collection('chats').doc(uid))
+    .catch((e) => logger.warn('borrarCuenta chat', e));
 
   // Que ya no reciba la ubicación del repartidor.
   await db.collection('tracking').doc('current')

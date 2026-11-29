@@ -12,7 +12,8 @@ import '../models.dart';
 /// Acceso a los datos en Firebase. Colecciones:
 /// users, products, deliveryDays, dayStock, orders, config/app, tracking/current,
 /// reviews (una por pedido), suggestions (ideas de pan nuevo), dayRequests
-/// (días y horas que sugieren los clientes), markets y marketSales (mercadito).
+/// (días y horas que sugieren los clientes), markets y marketSales (mercadito),
+/// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro).
 class Repo {
   Repo._();
   static final instance = Repo._();
@@ -564,6 +565,53 @@ class Repo {
             e.key: e.value == null ? FieldValue.delete() : Timestamp.fromDate(e.value!),
         },
       }, SetOptions(merge: true));
+
+  // ---------- Chat con clientes ----------
+
+  CollectionReference<Map<String, dynamic>> get _chats => _db.collection('chats');
+
+  /// La conversación del cliente (null si todavía no hay mensajes).
+  Stream<ChatThread?> chat(String customerId) => _chats
+      .doc(customerId)
+      .snapshots()
+      .map((s) => s.exists ? ChatThread.fromMap(s.id, s.data()!) : null);
+
+  /// Todas las conversaciones, la más reciente primero. Solo el dueño.
+  Stream<List<ChatThread>> allChats() => _chats.snapshots().map((s) => [
+        for (final d in s.docs) ChatThread.fromMap(d.id, d.data()),
+      ]..sort((a, b) => (b.lastAt ?? DateTime(2100)).compareTo(a.lastAt ?? DateTime(2100))));
+
+  /// Los mensajes de una conversación (los últimos [limit]), del más viejo al más nuevo.
+  /// Con includeMetadataChanges se sabe cuáles siguen en el celular esperando señal.
+  Stream<List<ChatMessage>> chatMessages(String customerId, {int limit = 300}) => _chats
+      .doc(customerId)
+      .collection('messages')
+      .orderBy('at', descending: true)
+      .limit(limit)
+      .snapshots(includeMetadataChanges: true)
+      .map((s) => [
+            for (final d in s.docs.reversed)
+              ChatMessage.fromMap(d.id, d.data(), pending: d.metadata.hasPendingWrites),
+          ]);
+
+  /// Manda un mensaje. Se guarda primero en el celular (sale luego luego en la
+  /// conversación) y se sube en cuanto hay señal. El Future termina cuando ya se
+  /// subió; si el servidor lo rechaza, falla.
+  Future<void> sendChatMessage(String customerId, String text, {required bool fromOwner}) => _chats
+      .doc(customerId)
+      .collection('messages')
+      .add({
+        'from': fromOwner ? 'dueno' : 'cliente',
+        'text': text,
+        'by': currentUid,
+        'at': FieldValue.serverTimestamp(),
+      });
+
+  /// Ya leí la conversación: se quita el numerito y el otro ve "Visto".
+  Future<void> markChatRead(String customerId, {required bool asOwner}) => _chats.doc(customerId).update({
+        if (asOwner) ...{'unreadOwner': 0, 'ownerReadAt': FieldValue.serverTimestamp()}
+        else ...{'unreadCustomer': 0, 'customerReadAt': FieldValue.serverTimestamp()},
+      });
 
   // ---------- Mercadito ----------
   //

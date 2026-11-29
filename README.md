@@ -4,8 +4,10 @@ App de Android (APK) para pedir pan a domicilio. Es una sola app con dos roles:
 
 - **Cliente:** ve el catálogo, arma su pedido, elige día y horario de entrega, paga por
   transferencia (sube la captura) o en efectivo al recibir, y recibe avisos del estado de su pedido.
+  Con el botón **Chat** le escribe directo al dueño dentro de la app.
 - **Dueño:** ve los pedidos en vivo, publica los días y horarios de entrega, ve la demanda por día
   y horario para planear las charolas, revisa capturas de transferencia y administra productos.
+  Contesta los chats de sus clientes (ícono de dos globitos en el panel); todo el historial queda guardado.
 
 Hecha con Flutter y Firebase (Authentication, Firestore, Storage, Cloud Messaging y Functions).
 

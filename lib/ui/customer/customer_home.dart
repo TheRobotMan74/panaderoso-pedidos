@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/cart.dart';
+import '../../logic/chat.dart';
 import '../../logic/schedule.dart';
 import '../../logic/stock.dart';
 import '../../models.dart';
@@ -17,6 +18,7 @@ import '../push_reminder.dart';
 import '../stock_widgets.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../chat/chat_page.dart';
 import 'checkout_page.dart';
 import 'contact_card.dart';
 import 'day_request_sheet.dart';
@@ -42,7 +44,19 @@ class _CustomerHomeState extends State<CustomerHome> {
   final _contentKey = GlobalKey();
 
   @override
+  void initState() {
+    super.initState();
+    // Tocar el aviso de "te contestaron" abre el chat.
+    Push.onChatTap = _openChatFromPush;
+  }
+
+  void _openChatFromPush(String _) {
+    if (mounted) openCustomerChat(context, widget.user.uid);
+  }
+
+  @override
   void dispose() {
+    if (Push.onChatTap == _openChatFromPush) Push.onChatTap = null;
     _cart.dispose();
     super.dispose();
   }
@@ -63,6 +77,8 @@ class _CustomerHomeState extends State<CustomerHome> {
           builder: (_) => ProfilePage(uid: widget.user.uid, existing: widget.user, editing: true),
         ),
       );
+    } else if (v == 'chat') {
+      openCustomerChat(context, widget.user.uid);
     } else if (v == 'idea') {
       showSuggestSheet(context, widget.user);
     } else if (v == 'dia') {
@@ -128,11 +144,20 @@ class _CustomerHomeState extends State<CustomerHome> {
           style: Theme.of(context).appBarTheme.titleTextStyle,
         ),
         actions: [
+          ChatButton(uid: widget.user.uid),
           PopupMenuButton<String>(
             tooltip: 'Menú',
             offset: const Offset(0, 52),
             onSelected: _openMenu,
             itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'chat',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.forum_rounded),
+                  title: Text('Mandar mensaje'),
+                ),
+              ),
               PopupMenuItem(
                 value: 'dia',
                 child: ListTile(
@@ -211,6 +236,61 @@ class _CustomerHomeState extends State<CustomerHome> {
     (icon: Icons.bakery_dining_outlined, selectedIcon: Icons.bakery_dining, label: 'Pan'),
     (icon: Icons.receipt_long_outlined, selectedIcon: Icons.receipt_long, label: 'Mis pedidos'),
   ];
+}
+
+/// Botón "Chat" de arriba: abre el chat con el dueño. Lleva el numerito de
+/// mensajes nuevos cuando te contestan.
+class ChatButton extends StatelessWidget {
+  final String uid;
+  const ChatButton({super.key, required this.uid});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<ChatThread?>(
+        stream: Repo.instance.chat(uid),
+        builder: (context, snap) => ChatButtonView(
+          unread: unreadFor(snap.data, asOwner: false),
+          onTap: () => openCustomerChat(context, uid),
+        ),
+      );
+}
+
+class ChatButtonView extends StatelessWidget {
+  final int unread;
+  final VoidCallback onTap;
+  const ChatButtonView({super.key, required this.unread, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: Tooltip(
+          message: 'Mandar mensaje',
+          child: Badge(
+            isLabelVisible: unread > 0,
+            label: Text('$unread'),
+            offset: const Offset(-2, -2),
+            child: Material(
+              color: unread > 0 ? Pan.miel : Pan.mielClara,
+              shape: const StadiumBorder(),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: onTap,
+                child: const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 8, 14, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.forum_rounded, size: 20, color: Pan.cacao),
+                      SizedBox(width: 6),
+                      Text('Chat',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Pan.cacao)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// Barra flotante del carrito: entra desde abajo y "brinca" cuando agregas algo.
@@ -369,7 +449,7 @@ class _Catalog extends StatelessWidget {
                         DayRequestCard(user: user),
                         SuggestBreadCard(user: user),
                         const SectionTitle('Contacto'),
-                        const ContactCard(),
+                        ContactCard(uid: user.uid),
                       ],
                     ),
                   );

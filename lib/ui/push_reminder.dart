@@ -15,7 +15,10 @@ import 'theme.dart';
 /// [compact]: versión sin ✕ para el mapa de "¿Dónde va mi pedido?".
 class PushReminder extends StatefulWidget {
   final bool compact;
-  const PushReminder({super.key, this.compact = false});
+
+  /// Texto de la versión [compact] (por ejemplo en el chat: "te avisamos cuando te contesten").
+  final String? compactText;
+  const PushReminder({super.key, this.compact = false, this.compactText});
 
   @override
   State<PushReminder> createState() => _PushReminderState();
@@ -121,7 +124,8 @@ class _PushReminderState extends State<PushReminder> {
                                   ),
                                   TextSpan(
                                     text: widget.compact
-                                        ? 'Préndelos y te avisamos cuando tu pan esté cerca.'
+                                        ? (widget.compactText ??
+                                            'Préndelos y te avisamos cuando tu pan esté cerca.')
                                         : 'Préndelos y te avisamos cuando confirmemos tu pedido, cuando salga en camino y cuando ya esté cerca de tu casa 🐻',
                                   ),
                                 ],

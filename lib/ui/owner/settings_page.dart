@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../logic/promos.dart';
 import '../../logic/shipping.dart';
 import '../../models.dart';
+import '../../services/push.dart' show signOutAndForgetPush;
 import '../../services/repo.dart';
 import '../customer/contact_card.dart' show defaultContactName;
 import '../location_picker_page.dart';
@@ -379,6 +380,14 @@ class _SettingsFormState extends State<_SettingsForm> {
         const SizedBox(height: 24),
         HoneyButton(label: 'Guardar', icon: Icons.check_rounded, onPressed: _save),
         const SizedBox(height: 28),
+        Center(
+          child: OutlinedButton.icon(
+            onPressed: signOutAndForgetPush,
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Cerrar sesión'),
+          ),
+        ),
+        const SizedBox(height: 16),
         const VersionLabel(),
       ],
     );

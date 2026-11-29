@@ -35,7 +35,49 @@ class Push {
   static AppLifecycleListener? _lifecycle;
   static Future<void>? _checking;
   static StreamSubscription<RemoteMessage>? _foreground;
+  static StreamSubscription<RemoteMessage>? _opened;
+  static bool _initialChecked = false;
   static Timer? _bannerTimer;
+
+  /// Conversación del chat que está abierta en pantalla (uid del cliente).
+  /// Sus mensajes nuevos no salen como ventanita: ya se están viendo.
+  static String? openChat;
+
+  static void Function(String customerId)? _onChatTap;
+  static String? _pendingChatTap;
+
+  /// Qué hacer al tocar un aviso de mensaje del chat: lo pone la pantalla de
+  /// inicio (cliente o dueño). Si el aviso se tocó con la app cerrada, se abre
+  /// el chat en cuanto la pantalla de inicio lo pone.
+  static set onChatTap(void Function(String customerId)? handler) {
+    _onChatTap = handler;
+    final pending = _pendingChatTap;
+    if (handler != null && pending != null) {
+      _pendingChatTap = null;
+      handler(pending);
+    }
+  }
+
+  static void Function(String customerId)? get onChatTap => _onChatTap;
+
+  /// Aviso del chat ({tipo: 'chat', chat: uid del cliente}, ver avisoMensajeChat).
+  static String? chatOf(RemoteMessage m) {
+    if (m.data['tipo'] != 'chat') return null;
+    final c = m.data['chat'];
+    if (c is String && c.isNotEmpty) return c;
+    return _user?.uid;
+  }
+
+  static void _tapped(RemoteMessage m) {
+    final chat = chatOf(m);
+    if (chat == null || chat == openChat) return;
+    final h = _onChatTap;
+    if (h != null) {
+      h(chat);
+    } else {
+      _pendingChatTap = chat;
+    }
+  }
 
   /// Para mostrar el aviso arriba de la pantalla si llega con la app abierta
   /// (Android no lo muestra solo cuando la app está en pantalla).
@@ -60,6 +102,15 @@ class Push {
       refresh().catchError((_) {});
     });
     _foreground ??= FirebaseMessaging.onMessage.listen(_showInApp);
+    // Tocar el aviso de un mensaje abre el chat (con la app en segundo plano o cerrada).
+    _opened ??= FirebaseMessaging.onMessageOpenedApp.listen(_tapped);
+    if (!_initialChecked) {
+      _initialChecked = true;
+      try {
+        final first = await fm.getInitialMessage().timeout(const Duration(seconds: 3));
+        if (first != null) _tapped(first);
+      } catch (_) {}
+    }
     if (!kIsWeb) {
       // Cada paso por separado: si uno falla (por ejemplo, Android ya está
       // mostrando el permiso de ubicación), los demás siguen.
@@ -141,13 +192,19 @@ class Push {
     final n = m.notification;
     final messenger = messengerKey.currentState;
     if (n == null || messenger == null) return;
+    final chat = chatOf(m);
+    // Mensaje de la conversación que ya está en pantalla: no hace falta ventanita.
+    if (chat != null && chat == openChat) return;
     final title = n.title ?? 'Panaderoso';
     final body = n.body ?? '';
     messenger.clearMaterialBanners();
     messenger.showMaterialBanner(
       MaterialBanner(
         backgroundColor: Pan.mielClara,
-        leading: const Icon(Icons.notifications_active_rounded, color: Pan.caramelo),
+        leading: Icon(
+          chat != null ? Icons.forum_rounded : Icons.notifications_active_rounded,
+          color: Pan.caramelo,
+        ),
         content: Text.rich(
           TextSpan(
             children: [
@@ -158,6 +215,14 @@ class Push {
           style: const TextStyle(color: Pan.cacao),
         ),
         actions: [
+          if (chat != null && _onChatTap != null)
+            TextButton(
+              onPressed: () {
+                messenger.hideCurrentMaterialBanner();
+                _onChatTap?.call(chat);
+              },
+              child: const Text('Ver'),
+            ),
           TextButton(onPressed: messenger.hideCurrentMaterialBanner, child: const Text('OK')),
         ],
       ),
