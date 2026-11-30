@@ -25,12 +25,17 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
   late final _requests = Repo.instance.allDayRequests();
   late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
   late final _dismissed = Repo.instance.dismissedRequestDays();
+  late final _hidden = Repo.instance.hiddenRequestDays();
 
   /// Para ver quién ya hizo su pedido en los días que abriste.
   late final _orders = Repo.instance.ordersFrom(dateKey(DateTime.now()));
 
   /// Las que eran nuevas al abrir la pantalla siguen con su etiqueta "Nueva".
   final _newIds = <String>{};
+
+  /// Lo que acabas de quitar o regresar aquí, para que se vea al momento sin
+  /// esperar a Firestore (al deslizar, la tarjeta se tiene que ir ya). null = se muestra.
+  final _hiddenChanges = <String, DateTime?>{};
 
   void _markSeen(List<DayRequest> list) {
     final ids = [
@@ -40,6 +45,42 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
     if (ids.isEmpty) return;
     _newIds.addAll(ids);
     Repo.instance.markDayRequests(ids, seen: true).catchError((_) {});
+  }
+
+  /// Quita [g] de la lista (se va a "Ya atendidos") y de paso de la tarjeta
+  /// amarilla de "Días de entrega". No se borra nada. Abajo sale "Deshacer".
+  void _hide(RequestedDay g, Map<String, DateTime> hidden, Map<String, DateTime> dismissed) {
+    final now = DateTime.now();
+    final hide = dismissChanges([g], hidden, now);
+    final dismiss = isDismissed(g, dismissed) ? <String, DateTime?>{} : {g.date: dismissUntil(g, now)};
+    setState(() => _hiddenChanges.addAll(hide));
+    Repo.instance.setHiddenRequestDays(hide, dismissed: dismiss).catchError((_) {});
+    final unseen = [
+      for (final r in g.requests)
+        if (!r.seen) r.id,
+    ];
+    if (unseen.isNotEmpty) Repo.instance.markDayRequests(unseen, seen: true).catchError((_) {});
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('Listo, quitaste el ${dayLabel(g.date)}. Queda abajo en "Ya atendidos"; '
+            'si alguien más lo pide, vuelve a salir.'),
+        action: SnackBarAction(
+          label: 'Deshacer',
+          onPressed: () {
+            final undo = {g.date: hidden[g.date]};
+            if (mounted) setState(() => _hiddenChanges.addAll(undo));
+            Repo.instance.setHiddenRequestDays(undo,
+                dismissed: {for (final d in dismiss.keys) d: dismissed[d]}).catchError((_) {});
+          },
+        ),
+      ));
+  }
+
+  /// Regresa a la lista un día que quitaste a mano.
+  void _restore(RequestedDay g) {
+    setState(() => _hiddenChanges[g.date] = null);
+    Repo.instance.setHiddenRequestDays({g.date: null}).catchError((_) {});
   }
 
   @override
@@ -52,67 +93,245 @@ class _DayRequestsPageState extends State<DayRequestsPage> {
           stream: _days,
           builder: (context, daysSnap) => StreamBuilder<Map<String, DateTime>>(
             stream: _dismissed,
-            builder: (context, dismissedSnap) => StreamBuilder<List<BakeryOrder>>(
-            stream: _orders,
-            builder: (context, ordersSnap) {
-              if (snap.hasError) {
-                return EmptyState(title: 'No cargaron las sugerencias', message: '${snap.error}');
-              }
-              if (!snap.hasData) return const SkeletonList(count: 3);
-              final now = DateTime.now();
-              final groups = groupRequests(snap.data!, now);
-              WidgetsBinding.instance
-                  .addPostFrameCallback((_) => _markSeen([for (final g in groups) ...g.requests]));
-              if (groups.isEmpty) {
-                return const EmptyState(
-                  title: 'Nadie ha sugerido días',
-                  message: 'Cuando un cliente no encuentre un día que le acomode, '
-                      'aquí vas a ver qué día y a qué hora le gustaría su pan.',
-                );
-              }
-              final days = daysSnap.data ?? const <DeliveryDay>[];
-              final dismissed = dismissedSnap.data ?? const <String, DateTime>{};
-              return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                itemCount: groups.length + 1,
-                itemBuilder: (context, i) {
-                  if (i == 0) {
-                    final people = {
-                      for (final g in groups)
-                        for (final r in g.requests) r.customerId
-                    }.length;
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                      child: Text(
-                        '$people ${people == 1 ? 'cliente sugirió' : 'clientes sugirieron'} '
-                        '${groups.length} ${groups.length == 1 ? 'día' : 'días'}. '
-                        'Los más pedidos tienen la barra más llena.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+            builder: (context, dismissedSnap) => StreamBuilder<Map<String, DateTime>>(
+              stream: _hidden,
+              builder: (context, hiddenSnap) => StreamBuilder<List<BakeryOrder>>(
+                stream: _orders,
+                builder: (context, ordersSnap) {
+                  if (snap.hasError) {
+                    return EmptyState(title: 'No cargaron las sugerencias', message: '${snap.error}');
+                  }
+                  bool ready(AsyncSnapshot<Object?> s) => s.hasData || s.hasError;
+                  // Hasta saber qué días abriste y quién ya pidió, para que no
+                  // salga un día ya atendido y luego se vaya.
+                  if (!snap.hasData || !ready(daysSnap) || !ready(ordersSnap) || !ready(hiddenSnap)) {
+                    return const SkeletonList(count: 3);
+                  }
+                  final now = DateTime.now();
+                  final groups = groupRequests(snap.data!, now);
+                  WidgetsBinding.instance
+                      .addPostFrameCallback((_) => _markSeen([for (final g in groups) ...g.requests]));
+                  if (groups.isEmpty) {
+                    return const EmptyState(
+                      title: 'Nadie ha sugerido días',
+                      message: 'Cuando un cliente no encuentre un día que le acomode, '
+                          'aquí vas a ver qué día y a qué hora le gustaría su pan.',
                     );
                   }
-                  final g = groups[i - 1];
-                  final most = groups.map((x) => x.customers).reduce((a, b) => a > b ? a : b);
-                  return FadeSlideIn(
-                    index: i,
-                    child: RequestedDayCard(
-                      day: g,
-                      most: most,
-                      status: requestStatus(g, days, now),
-                      ordered: ordersSnap.hasData ? customersWhoOrdered(g.date, ordersSnap.data!) : null,
-                      dismissed: isDismissed(g, dismissed),
-                      newIds: _newIds,
-                      onOpen: () => widget.onOpenDay(context, g),
-                      onDismiss: () => dismissRequestedDays(context, [g], dismissed),
-                      onRestore: () =>
-                          Repo.instance.setDismissedRequestDays({g.date: null}).catchError((_) {}),
-                    ),
+                  final days = daysSnap.data ?? const <DeliveryDay>[];
+                  final dismissed = dismissedSnap.data ?? const <String, DateTime>{};
+                  final hidden = {...?hiddenSnap.data};
+                  for (final e in _hiddenChanges.entries) {
+                    if (e.value == null) {
+                      hidden.remove(e.key);
+                    } else {
+                      hidden[e.key] = e.value!;
+                    }
+                  }
+                  return DayRequestsList(
+                    groups: groups,
+                    days: days,
+                    orders: ordersSnap.data,
+                    dismissed: dismissed,
+                    hidden: hidden,
+                    now: now,
+                    newIds: _newIds,
+                    onOpen: (g) => widget.onOpenDay(context, g),
+                    onDismiss: (g) => dismissRequestedDays(context, [g], dismissed),
+                    onRestoreDismissed: (g) =>
+                        Repo.instance.setDismissedRequestDays({g.date: null}).catchError((_) {}),
+                    onHide: (g) => _hide(g, hidden, dismissed),
+                    onRestoreHidden: _restore,
                   );
                 },
-              );
-            },
+              ),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// La lista de "Días que piden": arriba los días con algo que hacer (cada uno
+/// se quita con la ✕ o deslizándolo) y abajo, plegados, los "Ya atendidos".
+class DayRequestsList extends StatelessWidget {
+  final List<RequestedDay> groups;
+  final List<DeliveryDay> days;
+
+  /// Pedidos de hoy en adelante (null = no cargaron: nadie cuenta como que ya pidió).
+  final List<BakeryOrder>? orders;
+  final Map<String, DateTime> dismissed;
+  final Map<String, DateTime> hidden;
+  final DateTime now;
+  final Set<String> newIds;
+  final void Function(RequestedDay) onOpen;
+  final void Function(RequestedDay) onDismiss;
+  final void Function(RequestedDay) onRestoreDismissed;
+  final void Function(RequestedDay) onHide;
+  final void Function(RequestedDay) onRestoreHidden;
+  const DayRequestsList({
+    super.key,
+    required this.groups,
+    required this.days,
+    required this.orders,
+    required this.dismissed,
+    required this.hidden,
+    required this.now,
+    required this.onOpen,
+    required this.onDismiss,
+    required this.onRestoreDismissed,
+    required this.onHide,
+    required this.onRestoreHidden,
+    this.newIds = const {},
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (open, done) = splitDoneRequests(groups, days, orders, hidden);
+    final most = open.isEmpty ? 0 : open.map((x) => x.customers).reduce((a, b) => a > b ? a : b);
+    final people = {
+      for (final g in open)
+        for (final r in g.requests) r.customerId
+    }.length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        if (open.isEmpty)
+          const _AllDone()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+            child: Text(
+              '$people ${people == 1 ? 'cliente sugirió' : 'clientes sugirieron'} '
+              '${open.length} ${open.length == 1 ? 'día' : 'días'}. '
+              'Los más pedidos tienen la barra más llena. '
+              'Para quitar uno de la lista, deslízalo o toca la ✕.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
+        for (final (i, g) in open.indexed)
+          Dismissible(
+            key: ValueKey('dia-que-piden-${g.date}'),
+            onDismissed: (_) => onHide(g),
+            child: FadeSlideIn(
+              index: i + 1,
+              child: RequestedDayCard(
+                day: g,
+                most: most,
+                status: requestStatus(g, days, now),
+                ordered: orders == null ? null : customersWhoOrdered(g.date, orders!),
+                dismissed: isDismissed(g, dismissed),
+                newIds: newIds,
+                onOpen: () => onOpen(g),
+                onDismiss: () => onDismiss(g),
+                onRestore: () => onRestoreDismissed(g),
+                onHide: () => onHide(g),
+              ),
+            ),
+          ),
+        if (done.isNotEmpty) DoneRequestDays(done: done, onRestore: onRestoreHidden),
+      ],
+    );
+  }
+}
+
+/// Arriba, cuando ya no queda nada que hacer.
+class _AllDone extends StatelessWidget {
+  const _AllDone();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PanCard(
+      margin: const EdgeInsets.only(top: 4, bottom: 8),
+      color: Pan.salviaClara,
+      child: Row(
+        children: [
+          const Text('✅', style: TextStyle(fontSize: 28)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Todo atendido', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(
+                  'No hay días pendientes. Cuando un cliente sugiera otro día, sale aquí.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Abajo, plegado: los días con los que ya no hay nada que hacer (todos ya
+/// pidieron, ya repartiste o los quitaste). No se borra nada; los que quitaste
+/// a mano se pueden regresar.
+class DoneRequestDays extends StatelessWidget {
+  final List<(RequestedDay, RequestDoneReason)> done;
+  final void Function(RequestedDay day) onRestore;
+  const DoneRequestDays({super.key, required this.done, required this.onRestore});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          backgroundColor: Colors.transparent,
+          collapsedBackgroundColor: Colors.transparent,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: Text('Ya atendidos (${done.length})',
+              style: theme.textTheme.titleSmall!.copyWith(color: Pan.canela)),
+          subtitle: Text('Ya no hay nada que hacer con estos días. No se borra nada.',
+              style: theme.textTheme.bodySmall),
+          children: [
+            for (final (g, why) in done)
+              // Sin sombra: plegado, la sombra se vería cortada (y así se ve "archivado").
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                decoration: BoxDecoration(color: Pan.harina, borderRadius: BorderRadius.circular(Pan.radio)),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(capitalize(dayLabel(g.date)), style: theme.textTheme.titleSmall),
+                          const SizedBox(height: 2),
+                          Text(
+                            '🙋 ${g.customers} ${g.customers == 1 ? 'cliente' : 'clientes'}'
+                            '${g.totalPieces > 0 ? ' · ${g.totalPieces} ${g.totalPieces == 1 ? 'pieza' : 'piezas'}' : ''}'
+                            ' · ${g.requests.map((r) => r.customerName.isEmpty ? 'Cliente' : r.customerName).join(', ')}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          Text(
+                            doneReasonText(why, g.customers),
+                            style: theme.textTheme.bodySmall!.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: why == RequestDoneReason.loQuitaste ? Pan.canela : Pan.salvia,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (why == RequestDoneReason.loQuitaste)
+                      TextButton(onPressed: () => onRestore(g), child: const Text('Regresar')),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -177,6 +396,9 @@ class RequestedDayCard extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback? onDismiss;
   final VoidCallback? onRestore;
+
+  /// La ✕: quitarlo de la lista de "Días que piden" (se va a "Ya atendidos").
+  final VoidCallback? onHide;
   const RequestedDayCard({
     super.key,
     required this.day,
@@ -188,6 +410,7 @@ class RequestedDayCard extends StatelessWidget {
     this.newIds = const {},
     this.onDismiss,
     this.onRestore,
+    this.onHide,
   });
 
   Future<void> _notify(BuildContext context) async {
@@ -225,6 +448,17 @@ class RequestedDayCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 const _Pill('No lo abrirás', Pan.harina, Pan.canela),
               ],
+              if (onHide != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2),
+                  child: IconButton(
+                    tooltip: 'Quitar de la lista',
+                    visualDensity: VisualDensity.compact,
+                    color: Pan.canela,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    onPressed: onHide,
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 6),
@@ -505,6 +739,10 @@ class DayRequestsBanner extends StatefulWidget {
 class _DayRequestsBannerState extends State<DayRequestsBanner> {
   late final _requests = Repo.instance.allDayRequests();
   late final _dismissed = Repo.instance.dismissedRequestDays();
+  late final _hidden = Repo.instance.hiddenRequestDays();
+
+  /// Para no pedirte avisar ni mostrar días en los que todos ya pidieron.
+  late final _orders = Repo.instance.ordersFrom(dateKey(DateTime.now()));
 
   /// Lo que acabas de quitar o volver a mostrar aquí, para que se vea al
   /// momento sin esperar a que regrese de Firestore (null = se muestra).
@@ -519,46 +757,66 @@ class _DayRequestsBannerState extends State<DayRequestsBanner> {
         stream: _requests,
         builder: (context, snap) => StreamBuilder<Map<String, DateTime>>(
           stream: _dismissed,
-          builder: (context, dismissedSnap) {
-            final now = DateTime.now();
-            final dismissed = {...?dismissedSnap.data};
-            for (final e in _changes.entries) {
-              if (e.value == null) {
-                dismissed.remove(e.key);
-              } else {
-                dismissed[e.key] = e.value!;
-              }
-            }
-            final groups = groupRequests(snap.data ?? const [], now);
-            final todo = needingAttention(groups, widget.days, dismissed, now);
-            final Widget child;
-            if (todo.isNotEmpty) {
-              child = Dismissible(
-                key: ValueKey('dias-que-piden-${todo.map((g) => g.date).join()}'),
-                onDismissed: (_) => _dismiss(todo, dismissed),
-                child: _card(context, todo, dismissed, now),
-              );
-            } else if (groups.isNotEmpty && dismissedSnap.hasData) {
-              child = Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => _openPage(context),
-                  icon: const Text('🙋', style: TextStyle(fontSize: 16)),
-                  label: const Text('Ver días que piden'),
-                ),
-              );
-            } else {
-              child = const SizedBox(width: double.infinity);
-            }
-            return AnimatedSize(
-              duration: Motion.of(context, Motion.medio),
-              curve: Motion.curva,
-              alignment: Alignment.topCenter,
-              child: child,
-            );
-          },
+          builder: (context, dismissedSnap) => StreamBuilder<Map<String, DateTime>>(
+            stream: _hidden,
+            builder: (context, hiddenSnap) => StreamBuilder<List<BakeryOrder>>(
+              stream: _orders,
+              builder: (context, ordersSnap) => _build(context, snap, dismissedSnap, hiddenSnap, ordersSnap),
+            ),
+          ),
         ),
       );
+
+  Widget _build(
+    BuildContext context,
+    AsyncSnapshot<List<DayRequest>> snap,
+    AsyncSnapshot<Map<String, DateTime>> dismissedSnap,
+    AsyncSnapshot<Map<String, DateTime>> hiddenSnap,
+    AsyncSnapshot<List<BakeryOrder>> ordersSnap,
+  ) {
+    final now = DateTime.now();
+    final dismissed = {...?dismissedSnap.data};
+    for (final e in _changes.entries) {
+      if (e.value == null) {
+        dismissed.remove(e.key);
+      } else {
+        dismissed[e.key] = e.value!;
+      }
+    }
+    final groups = groupRequests(snap.data ?? const [], now);
+    final todo = needingAttention(groups, widget.days, dismissed, now, orders: ordersSnap.data);
+    // Si todo ya está atendido (o lo quitaste), ya no sale ni el renglón.
+    final loaded = dismissedSnap.hasData &&
+        (hiddenSnap.hasData || hiddenSnap.hasError) &&
+        (ordersSnap.hasData || ordersSnap.hasError);
+    final anyOpen = loaded &&
+        splitDoneRequests(groups, widget.days, ordersSnap.data, hiddenSnap.data ?? const {}).$1.isNotEmpty;
+    final Widget child;
+    if (todo.isNotEmpty) {
+      child = Dismissible(
+        key: ValueKey('dias-que-piden-${todo.map((g) => g.date).join()}'),
+        onDismissed: (_) => _dismiss(todo, dismissed),
+        child: _card(context, todo, dismissed, now),
+      );
+    } else if (anyOpen) {
+      child = Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => _openPage(context),
+          icon: const Text('🙋', style: TextStyle(fontSize: 16)),
+          label: const Text('Ver días que piden'),
+        ),
+      );
+    } else {
+      child = const SizedBox(width: double.infinity);
+    }
+    return AnimatedSize(
+      duration: Motion.of(context, Motion.medio),
+      curve: Motion.curva,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
 
   void _dismiss(List<RequestedDay> todo, Map<String, DateTime> current) => dismissRequestedDays(
         context,

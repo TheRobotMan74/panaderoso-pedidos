@@ -553,18 +553,38 @@ class Repo {
   /// (no en dayRequests) para no tocar las reglas, y solo guarda fechas.
   DocumentReference<Map<String, dynamic>> get _dismissedDays => _db.collection('config').doc('diasQuePiden');
 
-  Stream<Map<String, DateTime>> dismissedRequestDays() => _dismissedDays.snapshots().map((s) => {
-        for (final e in ((s.data()?['descartados'] as Map?) ?? const {}).entries)
-          if (e.value is Timestamp) '${e.key}': (e.value as Timestamp).toDate(),
-      });
+  Stream<Map<String, DateTime>> dismissedRequestDays() =>
+      _dismissedDays.snapshots().map((s) => _requestDates(s.data()?['descartados']));
 
   /// Quita (fecha → hasta cuándo) o vuelve a mostrar (fecha → null) días del aviso.
   Future<void> setDismissedRequestDays(Map<String, DateTime?> changes) => _dismissedDays.set({
-        'descartados': {
-          for (final e in changes.entries)
-            e.key: e.value == null ? FieldValue.delete() : Timestamp.fromDate(e.value!),
-        },
+        'descartados': _requestDateChanges(changes),
       }, SetOptions(merge: true));
+
+  /// Días que el dueño quitó a mano de la pantalla "Días que piden" (se van a
+  /// "Ya atendidos"). Mismo documento y misma forma que los descartados.
+  Stream<Map<String, DateTime>> hiddenRequestDays() =>
+      _dismissedDays.snapshots().map((s) => _requestDates(s.data()?['archivados']));
+
+  /// Quita de "Días que piden" (fecha → hasta cuándo) o la regresa (fecha → null).
+  /// [dismissed] cambia de paso la tarjeta amarilla de "Días de entrega".
+  /// Un mapa vacío no se manda: con merge, {} borraría lo que ya había.
+  Future<void> setHiddenRequestDays(Map<String, DateTime?> hidden,
+          {Map<String, DateTime?> dismissed = const {}}) =>
+      _dismissedDays.set({
+        if (hidden.isNotEmpty) 'archivados': _requestDateChanges(hidden),
+        if (dismissed.isNotEmpty) 'descartados': _requestDateChanges(dismissed),
+      }, SetOptions(merge: true));
+
+  static Map<String, DateTime> _requestDates(Object? raw) => {
+        for (final e in ((raw as Map?) ?? const {}).entries)
+          if (e.value is Timestamp) '${e.key}': (e.value as Timestamp).toDate(),
+      };
+
+  static Map<String, Object> _requestDateChanges(Map<String, DateTime?> changes) => {
+        for (final e in changes.entries)
+          e.key: e.value == null ? FieldValue.delete() : Timestamp.fromDate(e.value!),
+      };
 
   // ---------- Chat con clientes ----------
 

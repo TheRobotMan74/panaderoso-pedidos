@@ -141,18 +141,93 @@ DateTime dismissUntil(RequestedDay g, DateTime now) {
 }
 
 /// Los días que todavía te piden algo (para la tarjeta amarilla de "Días de
-/// entrega"): sin abrir, o abiertos sin avisar. No salen los que ya atendiste
-/// ni los que quitaste.
+/// entrega"): sin abrir, o abiertos sin avisar. No salen los que ya atendiste,
+/// los que quitaste, ni (si pasas [orders]) los que ya pidieron todos.
 List<RequestedDay> needingAttention(
   List<RequestedDay> groups,
   List<DeliveryDay> days,
   Map<String, DateTime> dismissed,
-  DateTime now,
-) =>
+  DateTime now, {
+  Iterable<BakeryOrder>? orders,
+}) =>
     [
       for (final g in groups)
-        if (requestStatus(g, days, now) != RequestStatus.atendido && !isDismissed(g, dismissed)) g,
+        if (requestStatus(g, days, now) != RequestStatus.atendido &&
+            !isDismissed(g, dismissed) &&
+            !(orders != null && _everyoneOrdered(g, days, customersWhoOrdered(g.date, orders))))
+          g,
     ];
+
+// ---------- Ya atendidos: se van de "Días que piden" ----------
+//
+// Un día que ya abriste, avisaste y en el que todos ya pidieron no tiene nada
+// más que hacer: se va solo a "Ya atendidos" (abajo, plegado). También los que
+// ya empezaste a repartir y los que quitas a mano con la ✕ o deslizando. No se
+// borra nada: si alguien más pide ese día, vuelve a salir.
+
+/// Por qué un día ya no sale arriba en "Días que piden".
+enum RequestDoneReason {
+  /// Ya lo abriste y todos los que lo pidieron ya hicieron su pedido.
+  todosPidieron,
+
+  /// Ya empezaste a repartir todos los repartos de esa fecha: ya nadie puede pedir.
+  yaRepartiste,
+
+  /// Lo quitaste a mano (✕ o deslizando).
+  loQuitaste,
+}
+
+/// ¿Abriste ese día y todos los que lo pidieron ya hicieron su pedido?
+/// [ordered] = [customersWhoOrdered] de esa fecha (null = todavía no se sabe).
+bool _everyoneOrdered(RequestedDay g, List<DeliveryDay> days, Set<String>? ordered) =>
+    ordered != null &&
+    days.any((d) => d.day == g.date) &&
+    g.requests.every((r) => ordered.contains(r.customerId));
+
+/// Por qué [g] ya no sale arriba en "Días que piden" (null = sí sale).
+/// [hidden] son los que quitaste a mano (fecha → hasta cuándo, como [isDismissed]).
+RequestDoneReason? requestDoneReason(
+  RequestedDay g,
+  List<DeliveryDay> days,
+  Set<String>? ordered,
+  Map<String, DateTime> hidden,
+) {
+  if (_everyoneOrdered(g, days, ordered)) return RequestDoneReason.todosPidieron;
+  final same = days.where((d) => d.day == g.date);
+  if (same.isNotEmpty && same.every((d) => d.closed)) return RequestDoneReason.yaRepartiste;
+  if (isDismissed(g, hidden)) return RequestDoneReason.loQuitaste;
+  return null;
+}
+
+/// Lo que dice "Ya atendidos" de cada día.
+String doneReasonText(RequestDoneReason why, int customers) => switch (why) {
+      RequestDoneReason.todosPidieron =>
+        customers == 1 ? '🛍️ Ya hizo su pedido' : '🛍️ Todos ya hicieron su pedido',
+      RequestDoneReason.yaRepartiste => '🚚 Ya empezaste a repartir',
+      RequestDoneReason.loQuitaste => 'Lo quitaste de la lista',
+    };
+
+/// Los días que siguen arriba en "Días que piden" (los que todavía tienen algo
+/// que hacer) y los que ya se fueron a "Ya atendidos", con su razón.
+(List<RequestedDay>, List<(RequestedDay, RequestDoneReason)>) splitDoneRequests(
+  List<RequestedDay> groups,
+  List<DeliveryDay> days,
+  Iterable<BakeryOrder>? orders,
+  Map<String, DateTime> hidden,
+) {
+  final open = <RequestedDay>[];
+  final done = <(RequestedDay, RequestDoneReason)>[];
+  for (final g in groups) {
+    final why =
+        requestDoneReason(g, days, orders == null ? null : customersWhoOrdered(g.date, orders), hidden);
+    if (why == null) {
+      open.add(g);
+    } else {
+      done.add((g, why));
+    }
+  }
+  return (open, done);
+}
 
 /// Lo que se guarda al quitar [toDismiss] del aviso, y de paso se borran las
 /// fechas que ya pasaron para que no crezca (null = borrar).
