@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/cart.dart';
+import '../../logic/geo.dart' show distanceLabel;
 import '../../logic/promos.dart';
 import '../../logic/schedule.dart';
 import '../../logic/stock.dart';
@@ -45,8 +46,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
   int _proofKey = 0;
   bool _busy = false;
 
-  /// Envío calculado con la configuración más reciente (el servidor lo vuelve a calcular).
+  /// Envío calculado con la configuración más reciente. El servidor hace la misma
+  /// cuenta y, si le sale otra cosa, no hace el pedido sin que el cliente la vea.
   int _fee = 0;
+
+  /// Km de ida a la dirección elegida (null si falta el mapa o es día especial).
+  double? _km;
+
+  /// Total que se veía cuando subió la captura (para avisarle si después cambia).
+  double? _proofTotal;
 
   /// Nombre del pan que se regala (para el festejo).
   String? _giftName;
@@ -71,6 +79,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     setState(() {
       _proof = bytes;
       _proofKey++;
+      _proofTotal = widget.cart.subtotal + _fee;
     });
   }
 
@@ -85,7 +94,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       final dest = _dest;
       // Día especial: todos se entregan en el mismo lugar (el servidor también lo pone).
       final point = day.pickup;
-      final gifts = await Repo.instance.createOrder(BakeryOrder(
+      BakeryOrder order(int fee) => BakeryOrder(
         id: '',
         customerId: u.uid,
         customerName: u.name,
@@ -97,13 +106,27 @@ class _CheckoutPageState extends State<CheckoutPage> {
         slot: _slot!,
         paymentMethod: _payment,
         paymentProofPath: proofPath,
-        // Por distancia desde el punto de salida (logic/shipping.dart). Solo es para mostrar:
-        // el servidor hace la misma cuenta y guarda la suya.
-        shippingFee: _fee,
-        notes: _notes.text.trim(),
+        // Por distancia desde el punto de salida (logic/shipping.dart). El servidor hace
+        // la misma cuenta; si le sale otro número, no hace el pedido (ver abajo).
+        shippingFee: fee,
+        notes: _notesFor(fee),
         lat: point?.lat ?? (dest != null ? dest.lat : u.lat),
         lng: point?.lng ?? (dest != null ? dest.lng : u.lng),
-      ));
+      );
+      int gifts;
+      try {
+        gifts = await Repo.instance.createOrder(order(_fee));
+      } on ShippingChanged catch (e) {
+        // Por ejemplo, el dueño cambió el precio por km mientras pedía. Se le enseña
+        // el envío nuevo y él decide: nunca se cobra algo que no vio.
+        if (!mounted) return;
+        final ok = await _confirmNewFee(e.fee);
+        if (!ok) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+        gifts = await Repo.instance.createOrder(order(e.fee));
+      }
       if (!mounted) {
         widget.cart.clear();
         return;
@@ -116,6 +139,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
       widget.cart.clear();
       if (!mounted) return;
       Navigator.pop(context, true);
+    } on ShippingChanged catch (e) {
+      // Cambió otra vez justo en ese ratito: que lo vuelva a revisar.
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('El envío cambió a ${money(e.fee.toDouble())}. Revisa tu total y vuelve a intentar.')),
+      );
     } on RejectedByServer catch (e) {
       // Por ejemplo: alguien más se llevó los últimos panes justo antes.
       if (!mounted) return;
@@ -128,6 +158,45 @@ class _CheckoutPageState extends State<CheckoutPage> {
         SnackBar(content: Text('No se pudo enviar el pedido. Intenta de nuevo. ($e)')),
       );
     }
+  }
+
+  /// (total de la captura, total ahora) si el total cambió después de subir la captura.
+  (double, double)? _proofGap([int? fee]) {
+    final at = _proofTotal;
+    if (_payment != PaymentMethod.transferencia || _proof == null || at == null) return null;
+    final now = widget.cart.subtotal + (fee ?? _fee);
+    return (now - at).abs() < 0.5 ? null : (at, now);
+  }
+
+  /// Sus notas, y si su captura es de otro total, una línea para que el dueño lo vea.
+  String _notesFor(int fee) {
+    final note = _notes.text.trim();
+    final gap = _proofGap(fee);
+    if (gap == null) return note;
+    final line = '💸 Mi captura es de ${money(gap.$1)}; el total quedó en ${money(gap.$2)}.';
+    return note.isEmpty ? line : '$note\n$line';
+  }
+
+  /// El servidor calculó otro envío: se lo enseñamos antes de hacer el pedido.
+  Future<bool> _confirmNewFee(int fee) async {
+    final total = widget.cart.subtotal + fee;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('El envío cambió'),
+        content: Text([
+          'Tu envío ahora es de ${money(fee.toDouble())} (antes ${money(_fee.toDouble())}).',
+          'Tu total queda en ${money(total)}.',
+          if (_payment == PaymentMethod.transferencia && _proof != null)
+            'Si ya transferiste, la diferencia la arreglas al recibir tu pan.',
+        ].join('\n\n')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Revisar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sí, pedir')),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   /// Sugerir otro día, con lo que trae en el carrito como el pan que quiere.
@@ -194,13 +263,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final u = widget.user;
     final dest = _dest;
     final pickup = day?.pickup;
-    _fee = pickup != null ? 0 : cfg.shipping.feeForTrip(
-      baseLat: cfg.baseLat,
-      baseLng: cfg.baseLng,
-      homeLat: dest != null ? dest.lat : u.lat,
-      homeLng: dest != null ? dest.lng : u.lng,
-      pieces: cart.pieces,
-    );
+    _km = pickup != null || !cfg.shipping.enabled
+        ? null
+        : cfg.shipping.tripKm(
+            baseLat: cfg.baseLat,
+            baseLng: cfg.baseLng,
+            homeLat: dest != null ? dest.lat : u.lat,
+            homeLng: dest != null ? dest.lng : u.lng,
+          );
+    _fee = _km == null ? 0 : cfg.shipping.feeFor(km: _km!, pieces: cart.pieces);
     final total = cart.subtotal + _fee;
 
     // Pan gratis que le va a tocar (el servidor lo vuelve a revisar y lo pone).
@@ -500,6 +571,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 trailing: TextButton(onPressed: _chooseAddress, child: const Text('Cambiar')),
               ),
             ),
+          // El envío depende de la dirección: que se vea aquí mismo al cambiarla.
+          if (_km != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+              child: Text(
+                _fee > 0
+                    ? 'Envío a esta dirección: ${money(_fee.toDouble())} (≈ ${distanceLabel(_km! * 1000)})'
+                    : 'Envío gratis a esta dirección 🎉',
+                style: theme.textTheme.bodySmall?.copyWith(color: Pan.caramelo, fontWeight: FontWeight.w700),
+              ),
+            ),
         ],
 
         // ----- Pago -----
@@ -654,6 +736,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   ),
                 ],
               ),
+            ),
+          ],
+          if (_proofGap() case (final at, final now)) ...[
+            const SizedBox(height: 10),
+            Text(
+              now > at
+                  ? 'Ojo: tu total cambió de ${money(at)} a ${money(now)} después de subir tu captura. '
+                      'Si ya transferiste ${money(at)}, los ${money(now - at)} que faltan los pagas al recibir.'
+                  : 'Tu total bajó de ${money(at)} a ${money(now)} después de subir tu captura. '
+                      'Si ya transferiste ${money(at)}, Panaderoso te ajusta la diferencia (${money(at - now)}).',
+              style: theme.textTheme.bodySmall!.copyWith(color: Pan.terracota, fontWeight: FontWeight.w700),
             ),
           ],
           const SizedBox(height: 12),

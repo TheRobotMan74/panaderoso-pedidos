@@ -699,6 +699,12 @@ class _OrderCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                  // Para ver que el envío sí se cobró (y cuánto).
+                  if (o.shippingFee > 0)
+                    Text(
+                      'Pan ${money(o.subtotal)} + envío ${money(o.shippingFee)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
+                    ),
                   // Mientras se seleccionan pedidos para borrar, los botones se esconden
                   // para no picar uno sin querer.
                   AnimatedSize(

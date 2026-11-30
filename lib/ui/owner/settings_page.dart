@@ -6,6 +6,7 @@ import '../../models.dart';
 import '../../services/push.dart' show signOutAndForgetPush;
 import '../../services/repo.dart';
 import '../customer/contact_card.dart' show defaultContactName;
+import '../format.dart' show money;
 import '../location_picker_page.dart';
 import '../theme.dart';
 import '../update_watcher.dart';
@@ -42,8 +43,40 @@ class _SettingsFormState extends State<_SettingsForm> {
   late final _holder = TextEditingController(text: widget.initial.accountHolder);
   late final _whatsapp = TextEditingController(text: widget.initial.whatsapp);
   late final _contactName = TextEditingController(text: widget.initial.contactName);
-  late final _perKm = TextEditingController(text: widget.initial.shipping.pricePerKm.toStringAsFixed(2));
+  late final _perKm = TextEditingController(text: widget.initial.shipping.pricePerKm.toStringAsFixed(2))
+    ..addListener(_refresh);
   late bool _shippingEnabled = widget.initial.shipping.enabled;
+
+  /// % del envío que pagan los pedidos chicos (de 2 piezas hasta antes del gratis).
+  late final _smallPct = TextEditingController(
+    text: (widget.initial.shipping.smallOrderShare * 100).round().toString(),
+  )..addListener(_refresh);
+
+  /// Desde cuántas piezas el envío es gratis (vacío = nunca).
+  late final _freeFrom = TextEditingController(
+    text: widget.initial.shipping.freeFromPieces()?.toString() ?? '',
+  )..addListener(_refresh);
+
+  /// Para que el ejemplo de cuánto se cobra cambie mientras escribes.
+  void _refresh() => setState(() {});
+
+  /// Las reglas de envío como están escritas ahora mismo (aunque no se hayan guardado).
+  ShippingRules get _shippingNow {
+    final old = widget.initial.shipping;
+    final pct = int.tryParse(_smallPct.text.trim().replaceAll('%', ''));
+    final freeText = _freeFrom.text.trim();
+    final free = freeText.isEmpty ? null : int.tryParse(freeText);
+    final perKm = double.tryParse(_perKm.text.replaceAll(',', '.').replaceAll(r'$', '').trim());
+    return old
+        .copyWith(
+          enabled: _shippingEnabled,
+          pricePerKm: (perKm ?? old.pricePerKm).clamp(0, 500).toDouble(),
+        )
+        .withSimpleTiers(
+          smallShare: pct == null ? old.smallOrderShare : pct.clamp(0, 100) / 100,
+          freeFrom: freeText.isEmpty ? null : (free ?? old.freeFromPieces())?.clamp(2, 999),
+        );
+  }
   late final _nearMeters = TextEditingController(text: widget.initial.nearAlertMeters.toString());
   late double? _baseLat = widget.initial.baseLat;
   late final _etaSpeed = TextEditingController(text: _short(widget.initial.etaSpeedKmh));
@@ -84,20 +117,13 @@ class _SettingsFormState extends State<_SettingsForm> {
   }
 
   Future<void> _save() async {
-    final old = widget.initial.shipping;
     await Repo.instance.saveConfig(AppConfig(
       bankName: _bank.text.trim(),
       clabe: _clabe.text.replaceAll(' ', ''),
       accountHolder: _holder.text.trim(),
       whatsapp: _whatsapp.text.replaceAll(RegExp(r'\D'), ''),
       contactName: _contactName.text.trim(),
-      shipping: ShippingRules(
-        enabled: _shippingEnabled,
-        pricePerKm: double.tryParse(_perKm.text.replaceAll(',', '.')) ?? old.pricePerKm,
-        tiers: old.tiers,
-        roundTo: old.roundTo,
-        roadFactor: old.roadFactor,
-      ),
+      shipping: _shippingNow,
       nearAlertMeters:
           (int.tryParse(_nearMeters.text.trim()) ?? widget.initial.nearAlertMeters).clamp(100, 10000),
       baseLat: _baseLat,
@@ -125,7 +151,8 @@ class _SettingsFormState extends State<_SettingsForm> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final free = widget.initial.shipping.freeFromPieces();
+    final shipping = _shippingNow;
+    final free = shipping.freeFromPieces();
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
@@ -171,31 +198,61 @@ class _SettingsFormState extends State<_SettingsForm> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Cobrar envío'),
-          subtitle: const Text('Apagado: el envío es gratis para todos'),
+          subtitle: Text(_shippingEnabled
+              ? 'Prendido: se cobra por distancia, de tu punto de salida a la casa del cliente'
+              : 'Apagado: el envío es gratis para todos'),
           value: _shippingEnabled,
           onChanged: (v) => setState(() => _shippingEnabled = v),
         ),
+        if (_shippingEnabled && (_baseLat == null || _baseLng == null))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Falta marcar tu punto de salida (abajo, en Reparto). Sin él no se puede cobrar envío.',
+              style: theme.textTheme.bodySmall!.copyWith(color: Pan.terracota, fontWeight: FontWeight.w700),
+            ),
+          ),
         TextField(
           controller: _perKm,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
             labelText: 'Precio por km',
             prefixText: r'$ ',
-            helperText: r'Gasolina: $25 por litro ÷ 9 km por litro ≈ $2.80',
+            helperText: r'Se cobra solo la ida. De referencia: gasolina a $25 el litro y 9 km por litro ≈ $2.80 por km.',
+            helperMaxLines: 3,
           ),
         ),
-        if (free != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text('Envío gratis desde $free piezas.', style: theme.textTheme.bodySmall),
-          ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            'El cobro por distancia se activa en la fase 2, cuando la app tenga el mapa.',
-            style: theme.textTheme.bodySmall,
-          ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _smallPct,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'De ${smallOrderLabel(free)} pagan',
+                  suffixText: '%',
+                  helperText: '1 pieza paga el 100%',
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _freeFrom,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Gratis desde',
+                  suffixText: 'piezas',
+                  helperText: 'Vacío = nunca gratis',
+                ),
+              ),
+            ),
+          ],
         ),
+        const SizedBox(height: 12),
+        ShippingExamples(rules: shipping),
         const Divider(height: 40),
         const SectionTitle('Reparto', padding: EdgeInsets.fromLTRB(4, 4, 4, 10)),
         TextField(
@@ -390,6 +447,69 @@ class _SettingsFormState extends State<_SettingsForm> {
         const SizedBox(height: 16),
         const VersionLabel(),
       ],
+    );
+  }
+}
+
+/// "2 a 5 piezas", "2 piezas" o "2 piezas o más", según desde cuántas es gratis.
+String smallOrderLabel(int? freeFrom) {
+  if (freeFrom == null) return '2 piezas o más';
+  if (freeFrom <= 3) return '2 piezas';
+  return '2 a ${freeFrom - 1} piezas';
+}
+
+/// Cuánto le sale el envío al cliente a 5 y a 10 km, con las reglas como están
+/// escritas (para ver el efecto antes de guardar).
+class ShippingExamples extends StatelessWidget {
+  final ShippingRules rules;
+  const ShippingExamples({super.key, required this.rules});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final free = rules.freeFromPieces();
+    // Hay rango de "pedido chico" salvo que sea gratis desde 2.
+    final small = free == null || free > 2 ? 2 : null;
+    String fee(double km, int pieces) {
+      final f = rules.feeFor(km: km, pieces: pieces);
+      return f == 0 ? 'gratis' : money(f);
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: rules.enabled ? Pan.mielClara.withValues(alpha: 0.45) : Pan.harina.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: !rules.enabled
+          ? Text('Así como está, todos tienen envío gratis.', style: theme.textTheme.bodySmall)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Así le sale al cliente', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                for (final km in const [5.0, 10.0])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      [
+                        'A ${km.toInt()} km: 1 pieza ${fee(km, 1)}',
+                        if (small != null) '${smallOrderLabel(free)} ${fee(km, small)}',
+                        if (free != null) '$free o más gratis',
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                Text(
+                  'Los km son de camino: la app mide en línea recta y le suma '
+                  '${((rules.roadFactor - 1) * 100).round()}% por las vueltas. '
+                  'Se redondea hacia arriba, de \$${rules.roundTo} en \$${rules.roundTo}.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
+                ),
+              ],
+            ),
     );
   }
 }

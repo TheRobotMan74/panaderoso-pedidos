@@ -581,6 +581,16 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     const pagadas = items.reduce((s, i) => s + i.qty, 0);
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
     const shippingFee = punto ? 0 : costoEnvio(config, lat, lng, pagadas);
+    // Lo que el cliente vio en su pantalla. Si no es lo mismo (por ejemplo, cambiaste
+    // el precio por km mientras pedía), no se hace el pedido: la app le enseña el
+    // envío nuevo y él decide. Así nunca se cobra algo distinto a lo que vio.
+    // Las versiones viejas de la app no lo mandan y siguen igual que antes.
+    const visto = d.envioMostrado;
+    if (Number.isInteger(visto) && visto !== shippingFee) {
+      throw new HttpsError('aborted',
+        `El envío ahora es de $${shippingFee}, no de $${visto}. Revisa tu total.`,
+        { envio: shippingFee });
+    }
 
     // ----- Pan gratis -----
     if (regalo) {
