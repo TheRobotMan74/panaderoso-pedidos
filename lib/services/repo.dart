@@ -306,6 +306,11 @@ class Repo {
 
   Future<String> paymentProofUrl(String path) => _storage.ref(path).getDownloadURL();
 
+  /// El cliente pone la captura en un pedido que hizo sin ella (desde Mis pedidos).
+  /// Las reglas solo lo dejan una vez y solo en transferencias que nadie ha marcado.
+  Future<void> attachPaymentProof(String orderId, String path) =>
+      _db.collection('orders').doc(orderId).update({'paymentProofPath': path});
+
   /// Hace el pedido en el servidor: ahí se revisa y se aparta el cupo en un solo
   /// paso, así dos personas pidiendo al mismo tiempo no pueden pasarse del cupo.
   /// Si ya no alcanza, lanza [RejectedByServer] con el motivo para el cliente.

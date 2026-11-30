@@ -135,6 +135,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
       await showOrderPlaced(
         context,
         gift: gifts > 0 && _giftName != null ? '$gifts $_giftName' : null,
+        // Pidió con transferencia sin captura: recordarle dónde subirla.
+        proofLater: _payment == PaymentMethod.transferencia && _proof == null,
       );
       widget.cart.clear();
       if (!mounted) return;
@@ -256,9 +258,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final byId = {for (final p in products) p.id: p};
     final need = needByGroup(cart.items, byId);
     final over = day == null ? const <String>[] : overLimit(day, stocks[day.date], need);
-    final needsProof = _payment == PaymentMethod.transferencia && _proof == null;
-    final canPlace =
-        !_busy && day != null && _slot != null && !needsProof && !cart.isEmpty && over.isEmpty;
+    // La captura de la transferencia ya no es obligatoria para pedir: se puede subir
+    // después desde Mis pedidos.
+    final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty;
     final d = Motion.of(context, Motion.medio);
     final u = widget.user;
     final dest = _dest;
@@ -307,8 +309,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
       hint = 'Ese día ya no alcanza el pan para tu pedido. Quita algunas piezas o elige otro día.';
     } else if (_slot == null) {
       hint = 'Elige un horario.';
-    } else if (needsProof) {
-      hint = 'Sube la captura de tu transferencia para continuar.';
     }
 
     // En tablet o plegable abierto, el pedido queda en una columna centrada.
@@ -772,6 +772,23 @@ class _CheckoutPageState extends State<CheckoutPage> {
               label: Text(_proof == null ? 'Subir captura' : 'Cambiar captura'),
             ),
           ),
+          if (_proof == null) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.schedule_rounded, size: 16, color: Pan.caramelo),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '¿Todavía no transfieres? Puedes hacer tu pedido y subir tu captura después, '
+                    'en Mis pedidos.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

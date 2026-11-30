@@ -7,7 +7,7 @@ import 'theme.dart';
 
 /// Festejo al mandar el pedido: palomita que se dibuja y chispitas de miel.
 /// [gift]: texto del pan gratis que le tocó (por ejemplo "1 Chocolatín"), si hay.
-Future<void> showOrderPlaced(BuildContext context, {String? gift}) {
+Future<void> showOrderPlaced(BuildContext context, {String? gift, bool proofLater = false}) {
   HapticFeedback.mediumImpact();
   return showGeneralDialog<void>(
     context: context,
@@ -15,7 +15,7 @@ Future<void> showOrderPlaced(BuildContext context, {String? gift}) {
     barrierLabel: 'Cerrar',
     barrierColor: const Color(0x993B2A1E),
     transitionDuration: Motion.of(context, const Duration(milliseconds: 380)),
-    pageBuilder: (_, _, _) => _OrderPlaced(gift: gift),
+    pageBuilder: (_, _, _) => _OrderPlaced(gift: gift, proofLater: proofLater),
     transitionBuilder: (context, a, _, child) {
       final c = CurvedAnimation(parent: a, curve: Motion.rebote, reverseCurve: Curves.easeIn);
       return FadeTransition(
@@ -28,7 +28,10 @@ Future<void> showOrderPlaced(BuildContext context, {String? gift}) {
 
 class _OrderPlaced extends StatefulWidget {
   final String? gift;
-  const _OrderPlaced({this.gift});
+
+  /// Pagó con transferencia pero todavía no sube la captura.
+  final bool proofLater;
+  const _OrderPlaced({this.gift, this.proofLater = false});
 
   @override
   State<_OrderPlaced> createState() => _OrderPlacedState();
@@ -101,6 +104,21 @@ class _OrderPlacedState extends State<_OrderPlaced> with SingleTickerProviderSta
                     '🎁 Te regalamos ${widget.gift}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF3F6B33)),
+                  ),
+                ),
+              ],
+              if (widget.proofLater) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Pan.mielClara,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Text(
+                    '🧾 Cuando transfieras, sube tu captura en Mis pedidos.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontWeight: FontWeight.w700, color: Pan.tostado),
                   ),
                 ),
               ],

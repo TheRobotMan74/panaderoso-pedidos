@@ -264,6 +264,19 @@ service cloud.firestore {
              int(request.resource.data.deliveryDate.split('-')[1]),
              int(request.resource.data.deliveryDate.split('-')[2])) + duration.value(30, 'h');
 
+      // El cliente puede subir la captura de su transferencia después de pedir
+      // (desde Mis pedidos): solo pone la ruta de su captura, una sola vez, y solo
+      // mientras nadie ha marcado el pago ni se canceló el pedido.
+      allow update: if signedIn()
+        && resource.data.customerId == request.auth.uid
+        && resource.data.paymentMethod == 'transferencia'
+        && resource.data.get('paymentProofPath', null) == null
+        && resource.data.paymentVerified == false
+        && resource.data.status != 'cancelado'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentProofPath'])
+        && request.resource.data.paymentProofPath is string
+        && request.resource.data.paymentProofPath.matches('payment-proofs/' + request.auth.uid + '/[^/]+');
+
       // Solo el dueño cambia estados, pagos y cobros.
       allow update, delete: if isOwner();
     }

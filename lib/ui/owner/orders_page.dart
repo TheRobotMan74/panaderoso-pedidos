@@ -693,7 +693,9 @@ class _OrderCard extends StatelessWidget {
                               ? (o.cashCollected ? 'Efectivo, cobrado' : 'Efectivo, por cobrar')
                               : (o.paymentVerified
                                     ? 'Transferencia verificada'
-                                    : 'Transferencia por revisar'),
+                                    : o.paymentProofPath == null
+                                        ? 'Transferencia, falta captura'
+                                        : 'Transferencia por revisar'),
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
