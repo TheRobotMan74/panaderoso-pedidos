@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'geo.dart';
 
 /// Cálculo del costo de envío.
@@ -66,14 +68,60 @@ class ShippingRules {
     return share;
   }
 
-  /// Costo de envío en pesos enteros.
+  /// Costo de envío en pesos enteros (con el mismo tope que el servidor).
   int feeFor({required double km, required int pieces}) {
     if (!enabled || km <= 0 || pieces <= 0) return 0;
     final raw = km * pricePerKm * shareFor(pieces);
     if (raw <= 0) return 0;
     final step = roundTo <= 0 ? 1 : roundTo;
     // Restar un poquito evita que 10.0000001 se vuelva 15.
-    return ((raw - 1e-9) / step).ceil() * step;
+    return math.min(maxFee, ((raw - 1e-9) / step).ceil() * step);
+  }
+
+  /// Tope del envío (el servidor tampoco cobra más).
+  static const maxFee = 10000;
+
+  /// Porcentaje que paga un pedido chico (de 2 piezas hasta antes del envío gratis).
+  /// 0.25 = 25 %.
+  double get smallOrderShare => shareFor(2);
+
+  /// Reglas de siempre (1 pieza paga completo, luego [smallShare] y gratis desde
+  /// [freeFrom] piezas; null = nunca es gratis), que es lo que se edita en Ajustes.
+  ShippingRules withSimpleTiers({required double smallShare, int? freeFrom}) {
+    final share = smallShare.clamp(0.0, 1.0).toDouble();
+    final free = freeFrom == null ? null : math.max(2, freeFrom);
+    return ShippingRules(
+      enabled: enabled,
+      pricePerKm: pricePerKm,
+      roundTo: roundTo,
+      roadFactor: roadFactor,
+      tiers: [
+        const ShippingTier(1, 1.0),
+        if (free != 2) ShippingTier(2, share),
+        if (free != null) ShippingTier(free, 0.0),
+      ],
+    );
+  }
+
+  /// Copia cambiando lo que se edita en Ajustes.
+  ShippingRules copyWith({bool? enabled, double? pricePerKm}) => ShippingRules(
+        enabled: enabled ?? this.enabled,
+        pricePerKm: pricePerKm ?? this.pricePerKm,
+        tiers: tiers,
+        roundTo: roundTo,
+        roadFactor: roadFactor,
+      );
+
+  /// Km de ida (aproximados por calle) del punto de salida a la casa del cliente.
+  /// null si falta alguno de los dos puntos.
+  double? tripKm({
+    required double? baseLat,
+    required double? baseLng,
+    required double? homeLat,
+    required double? homeLng,
+  }) {
+    if (baseLat == null || baseLng == null || homeLat == null || homeLng == null) return null;
+    return kmBetween(baseLat, baseLng, homeLat, homeLng);
   }
 
   /// Km de ida (aproximados por calle) del punto de salida a la casa del cliente.
@@ -90,8 +138,8 @@ class ShippingRules {
     required double? homeLng,
     required int pieces,
   }) {
-    if (baseLat == null || baseLng == null || homeLat == null || homeLng == null) return 0;
-    return feeFor(km: kmBetween(baseLat, baseLng, homeLat, homeLng), pieces: pieces);
+    final km = tripKm(baseLat: baseLat, baseLng: baseLng, homeLat: homeLat, homeLng: homeLng);
+    return km == null ? 0 : feeFor(km: km, pieces: pieces);
   }
 
   /// Piezas desde las que el envío es gratis, o null si nunca lo es.

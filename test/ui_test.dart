@@ -2,10 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:panaderoso_pedidos/logic/demand.dart';
+import 'package:panaderoso_pedidos/logic/shipping.dart';
 import 'package:panaderoso_pedidos/models.dart';
 import 'package:panaderoso_pedidos/ui/owner/demand_page.dart';
 import 'package:panaderoso_pedidos/ui/customer/customer_home.dart';
 import 'package:panaderoso_pedidos/ui/owner/route_editor_page.dart';
+import 'package:panaderoso_pedidos/ui/owner/settings_page.dart' show ShippingExamples, smallOrderLabel;
 import 'package:panaderoso_pedidos/ui/product_image.dart';
 import 'package:panaderoso_pedidos/ui/status_chip.dart';
 import 'package:panaderoso_pedidos/ui/stock_widgets.dart';
@@ -174,5 +176,27 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(tester.getTopLeft(find.text('Cliente c')).dy > tester.getTopLeft(find.text('Cliente b')).dy, true);
     await tester.binding.setSurfaceSize(null);
+  });
+
+  group('Ajustes → Envío', () {
+    testWidgets('el ejemplo enseña lo que se cobra con las reglas escritas', (tester) async {
+      const r = ShippingRules(enabled: true, pricePerKm: 4);
+      await tester.pumpWidget(_app(const SizedBox(width: 360, child: ShippingExamples(rules: r))));
+      expect(find.text(r'A 5 km: 1 pieza $20 · 2 a 5 piezas $5 · 6 o más gratis'), findsOneWidget);
+      expect(find.text(r'A 10 km: 1 pieza $40 · 2 a 5 piezas $10 · 6 o más gratis'), findsOneWidget);
+
+      final mitad = r.withSimpleTiers(smallShare: 0.5, freeFrom: 12);
+      await tester.pumpWidget(_app(SizedBox(width: 360, child: ShippingExamples(rules: mitad))));
+      expect(find.text(r'A 10 km: 1 pieza $40 · 2 a 11 piezas $20 · 12 o más gratis'), findsOneWidget);
+
+      await tester.pumpWidget(_app(const SizedBox(width: 360, child: ShippingExamples(rules: ShippingRules()))));
+      expect(find.text('Así como está, todos tienen envío gratis.'), findsOneWidget);
+    });
+
+    test('nombre del rango chico', () {
+      expect(smallOrderLabel(6), '2 a 5 piezas');
+      expect(smallOrderLabel(3), '2 piezas');
+      expect(smallOrderLabel(null), '2 piezas o más');
+    });
   });
 }

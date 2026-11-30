@@ -412,4 +412,63 @@ void main() {
       expect(ShippingRules.fromMap({'enabled': true}).roadFactor, 1.3);
     });
   });
+
+  group('reglas de envío editables en Ajustes', () {
+    const base = ShippingRules(enabled: true, pricePerKm: 4);
+
+    test('lo de siempre: 25% de 2 a 5 y gratis desde 6', () {
+      expect(const ShippingRules().smallOrderShare, 0.25);
+      final r = base.withSimpleTiers(smallShare: 0.25, freeFrom: 6);
+      expect([1, 2, 5, 6].map(r.shareFor).toList(), [1.0, 0.25, 0.25, 0.0]);
+      expect(r.freeFromPieces(), 6);
+    });
+
+    test('50% y gratis desde la docena', () {
+      final r = base.withSimpleTiers(smallShare: 0.5, freeFrom: 12);
+      expect([1, 2, 11, 12, 30].map(r.shareFor).toList(), [1.0, 0.5, 0.5, 0.0, 0.0]);
+      expect(r.freeFromPieces(), 12);
+      expect(r.pricePerKm, 4);
+      final back = ShippingRules.fromMap(r.toMap());
+      expect(back.freeFromPieces(), 12);
+      expect(back.smallOrderShare, 0.5);
+    });
+
+    test('vacío = nunca es gratis', () {
+      final r = base.withSimpleTiers(smallShare: 0.25, freeFrom: null);
+      expect(r.freeFromPieces(), isNull);
+      expect(r.shareFor(100), 0.25);
+    });
+
+    test('gratis desde 2: no queda rango de pedido chico', () {
+      final r = base.withSimpleTiers(smallShare: 0.3, freeFrom: 1);
+      expect(r.freeFromPieces(), 2);
+      expect([1, 2].map(r.shareFor).toList(), [1.0, 0.0]);
+    });
+
+    test('mismos resultados que costoEnvio de functions/index.js con reglas editadas', () {
+      // Punto de salida en Guadalupe y una casa a ≈ 7.6 km en línea recta.
+      int fee(ShippingRules r, int p) =>
+          r.feeForTrip(baseLat: 25.66, baseLng: -100.2, homeLat: 25.6886, homeLng: -100.1296, pieces: p);
+      final editado = base.withSimpleTiers(smallShare: 0.5, freeFrom: 12);
+      final nuncaGratis = base.withSimpleTiers(smallShare: 0.25, freeFrom: null);
+      expect([1, 4, 11, 12, 30].map((p) => fee(editado, p)).toList(), [45, 25, 25, 0, 0]);
+      expect([1, 4, 11, 12, 30].map((p) => fee(nuncaGratis, p)).toList(), [45, 15, 15, 15, 15]);
+    });
+
+    test('km del viaje: null si falta un punto', () {
+      expect(base.tripKm(baseLat: null, baseLng: null, homeLat: 25.7, homeLng: -100.1), isNull);
+      expect(base.tripKm(baseLat: 25.66, baseLng: -100.2, homeLat: 25.66, homeLng: -100.2), 0);
+    });
+
+    test('mismo tope que el servidor', () {
+      expect(base.feeFor(km: 100000, pieces: 1), ShippingRules.maxFee);
+    });
+
+    test('copyWith no pierde los rangos', () {
+      final r = base.withSimpleTiers(smallShare: 0.5, freeFrom: 12).copyWith(enabled: false, pricePerKm: 5);
+      expect(r.enabled, false);
+      expect(r.pricePerKm, 5);
+      expect(r.freeFromPieces(), 12);
+    });
+  });
 }

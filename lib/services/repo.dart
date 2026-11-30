@@ -312,13 +312,18 @@ class Repo {
   /// Regresa cuántos panes gratis le puso el servidor al pedido.
   Future<int> createOrder(BakeryOrder o) async {
     try {
-      final r = await FirebaseFunctions.instance
-          .httpsCallable('hacerPedido')
-          .call<Object?>(o.toNewOrderMap());
+      final r = await FirebaseFunctions.instance.httpsCallable('hacerPedido').call<Object?>({
+        ...o.toNewOrderMap(),
+        // El envío que vio el cliente: si el servidor calcula otro, no se hace el
+        // pedido y se lanza [ShippingChanged] para enseñarle el nuevo.
+        'envioMostrado': o.shippingFee,
+      });
       final regalos = (r.data as Map?)?['regalos'];
       if (regalos is! Map) return 0;
       return regalos.values.whereType<num>().fold<int>(0, (s, n) => s + n.toInt());
     } on FirebaseFunctionsException catch (e) {
+      final envio = e.details is Map ? (e.details as Map)['envio'] : null;
+      if (e.code == 'aborted' && envio is num) throw ShippingChanged(envio.toInt());
       if (const ['resource-exhausted', 'failed-precondition', 'invalid-argument'].contains(e.code)) {
         throw RejectedByServer(e.message ?? 'Ya no hay cupo para ese día.');
       }
@@ -826,6 +831,17 @@ class Repo {
       });
 
   String get currentUid => FirebaseAuth.instance.currentUser!.uid;
+}
+
+/// El envío que calculó el servidor no es el que vio el cliente (por ejemplo, el
+/// dueño cambió el precio por km mientras pedía). El pedido NO se hizo.
+class ShippingChanged implements Exception {
+  /// El envío bueno, en pesos.
+  final int fee;
+  const ShippingChanged(this.fee);
+
+  @override
+  String toString() => 'El envío ahora es de \$$fee';
 }
 
 /// El servidor no aceptó la acción (por ejemplo, ya no hay cupo). [message] es para la persona.
