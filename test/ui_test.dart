@@ -27,6 +27,11 @@ void main() {
       expect(productArt('Croissant de jamón y queso').$1, '🥐');
       expect(productArt('Cheesecake de fresa').$1, '🍰');
       expect(productArt('Algo nuevo').$1, '🍞');
+      // Lo del mercadito: el café y otras bebidas, sin confundir el chocolate con el chocolatín.
+      expect(productArt('Café').$1, '☕');
+      expect(productArt('Chocolate caliente').$1, '☕');
+      expect(productArt('Chocolatín').$1, '🥐');
+      expect(productArt('Agua de jamaica').$1, '🥤');
     });
 
     test('saludo según la hora', () {
