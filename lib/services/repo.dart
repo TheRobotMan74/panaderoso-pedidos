@@ -743,6 +743,14 @@ class Repo {
       .snapshots()
       .map((s) => s.docs.map((d) => MarketSale.fromMap(d.id, d.data())).toList());
 
+  /// Todas las ventas del mercadito (para la pantalla de Ventas). Solo el dueño.
+  Stream<List<MarketSale>> allMarketSales() =>
+      _marketSales.snapshots().map((s) => s.docs.map((d) => MarketSale.fromMap(d.id, d.data())).toList());
+
+  /// Todos los mercaditos (para ver cuánto se vendió de lo que llevaste).
+  Stream<List<Market>> allMarkets() =>
+      _markets.snapshots().map((s) => s.docs.map((d) => Market.fromMap(d.id, d.data())).toList());
+
   /// Id para una venta nueva (se crea en la tablet, sin preguntarle al servidor).
   String newMarketSaleId() => _marketSales.doc().id;
 
