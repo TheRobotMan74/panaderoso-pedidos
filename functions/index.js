@@ -43,7 +43,8 @@ const PAGINA_WEB = 'https://panaderoso.web.app';
 
 exports.avisoPedidoNuevo = onDocumentCreated('orders/{id}', async (event) => {
   const o = event.data?.data();
-  if (!o) return;
+  // Los pedidos a mano los anota el mismo dueño: no hace falta avisarle.
+  if (!o || o.manual === true) return;
   const piezas = (o.items || []).reduce((s, i) => s + (i.qty || 0), 0);
   await getMessaging().send({
     topic: 'dueno',
@@ -59,7 +60,7 @@ exports.avisoPedidoNuevo = onDocumentCreated('orders/{id}', async (event) => {
 exports.avisoCambioDeEstado = onDocumentUpdated('orders/{id}', async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
-  if (!before || !after || before.status === after.status) return;
+  if (!before || !after || before.status === after.status || !after.customerId) return;
   const text = STATUS_TEXT[after.status];
   if (!text) return;
 
@@ -149,7 +150,7 @@ exports.avisoRepartidorCerca = onDocumentUpdated('tracking/current', async (even
       }
       continue;
     }
-    if (o.nearNotified) continue;
+    if (o.nearNotified || !o.customerId) continue; // sin cuenta (anotado a mano): no hay a quién avisar
     let { lat, lng } = o;
     if (typeof lat !== 'number' || typeof lng !== 'number') {
       // Pedido de antes del mapa: usar la casa marcada en el perfil.
@@ -243,6 +244,8 @@ function tokenMuerto(error) {
 // extra (opcional): { data, tag } → datos para la app (p. ej. abrir el chat al tocar el aviso)
 // y "tag" de Android (los avisos con el mismo tag se reemplazan en vez de amontonarse).
 async function avisarCliente(uid, title, body, extra = {}) {
+  // Pedido anotado a mano por el dueño (sin cuenta): no hay a quién avisarle.
+  if (typeof uid !== 'string' || !uid || uid.includes('/')) return false;
   const userRef = getFirestore().collection('users').doc(uid);
   const user = await userRef.get();
   if (!user.exists) return false;

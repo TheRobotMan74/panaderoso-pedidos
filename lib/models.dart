@@ -445,6 +445,11 @@ class BakeryOrder {
   /// Ya se le avisó al cliente que el repartidor llegó al punto.
   final bool arrivalNotified;
 
+  /// Pedido que anotó el dueño a mano (alguien que le pidió por WhatsApp o en
+  /// persona y no tiene la app). No tiene cuenta (customerId vacío): no le
+  /// llegan avisos y no suma a la tarjeta de lealtad. Ver logic/manual_orders.dart.
+  final bool manual;
+
   const BakeryOrder({
     required this.id,
     required this.customerId,
@@ -473,6 +478,7 @@ class BakeryOrder {
     this.movedFromMinutes = 60,
     this.pickupName,
     this.arrivalNotified = false,
+    this.manual = false,
   });
 
   bool get isPickup => pickupName != null && pickupName!.isNotEmpty;
@@ -529,6 +535,7 @@ class BakeryOrder {
         movedFromMinutes: ((m['movedFrom'] as Map?)?['slotMinutes'] as num?)?.toInt() ?? 60,
         pickupName: m['puntoEntrega'] as String?,
         arrivalNotified: m['llegadaAvisada'] as bool? ?? false,
+        manual: m['manual'] as bool? ?? false,
       );
 
   /// Datos que escribe el cliente al crear el pedido.

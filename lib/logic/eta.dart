@@ -13,6 +13,8 @@ import 'route.dart';
 /// [stops] va en el orden de la ruta: (uid del cliente, su casa o null).
 /// Si un cliente tiene dos pedidos, cuenta la primera parada.
 /// Una parada sin casa marcada cuenta como [unknownLegMinutes] de manejo.
+/// Un uid vacío (pedido anotado a mano, sin cuenta) cuenta como parada pero no
+/// sale en el resultado.
 Map<String, int> etaMinutes(
   List<(String, Point?)> stops,
   Point driver, {
@@ -33,7 +35,7 @@ Map<String, int> etaMinutes(
       at = home;
     }
     // Llega a su casa: la entrega empieza ahí (sus minutos de entrega no cuentan).
-    out.putIfAbsent(uid, () => minutes.ceil());
+    if (uid.isNotEmpty) out.putIfAbsent(uid, () => minutes.ceil());
     minutes += stopMinutes;
   }
   return out;
