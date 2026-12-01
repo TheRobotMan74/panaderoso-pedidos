@@ -74,6 +74,21 @@ exports.avisoCambioDeEstado = onDocumentUpdated('orders/{id}', async (event) => 
   await avisarCliente(after.customerId, 'Panaderoso', text);
 });
 
+// El cliente subió la captura de su transferencia después de pedir (desde Mis pedidos).
+exports.avisoCapturaSubida = onDocumentUpdated('orders/{id}', async (event) => {
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  if (!before || !after || before.paymentProofPath || typeof after.paymentProofPath !== 'string') return;
+  await getMessaging().send({
+    topic: 'dueno',
+    notification: {
+      title: `🧾 ${after.customerName} subió su captura`,
+      body: `De su pedido del ${String(after.deliveryDate).slice(0, 10)} a las ${after.slot}. Revísala en Pedidos.`,
+    },
+    android: { priority: 'high', notification: { sound: 'default' } },
+  });
+});
+
 // Cuando el dueño le pica "Empezar a repartir": avisa a TODOS los clientes con
 // pedido pendiente ese día (confirmado o no), en Android y en la versión web.
 // Solo una vez por día, aunque pause y vuelva a empezar.

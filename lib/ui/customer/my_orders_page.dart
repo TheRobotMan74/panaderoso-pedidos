@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -99,6 +101,7 @@ class _MyOrdersPageState extends State<MyOrdersPage> {
                     _OrderCard(
                       order: o,
                       past: true,
+                      config: cfg.data,
                       // Mientras cargan las reseñas no se ofrece calificar (para no duplicar).
                       canReview: reviewsSnap.hasData && canReview(o, now),
                       review: reviews[o.id],
@@ -244,6 +247,7 @@ class _OrderCard extends StatelessWidget {
         o.isPending &&
         (o.status == OrderStatus.enCamino || dayDateOf(o.deliveryDate) == dateKey(DateTime.now()));
     final isCash = o.paymentMethod == PaymentMethod.efectivo;
+    final sentProof = !isCash && !o.paymentVerified && o.paymentProofPath != null;
     return PanCard(
       margin: const EdgeInsets.symmetric(vertical: 7),
       child: Column(
@@ -342,7 +346,8 @@ class _OrderCard extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '${isCash ? 'Efectivo' : 'Transferencia'}${o.paymentVerified ? ' · pago verificado ✓' : ''}',
+                  '${isCash ? 'Efectivo' : 'Transferencia'}'
+                  '${o.paymentVerified ? ' · pago verificado ✓' : sentProof ? ' · captura enviada' : ''}',
                   style: theme.textTheme.bodySmall,
                 ),
               ),
@@ -350,6 +355,11 @@ class _OrderCard extends StatelessWidget {
                   style: theme.textTheme.titleLarge!.copyWith(color: Pan.caramelo, fontSize: 19)),
             ],
           ),
+          // Pidió con transferencia sin captura: aquí la sube cuando transfiera.
+          if (proofMissing(o, DateTime.now())) ...[
+            const SizedBox(height: 10),
+            _ProofLater(order: o, config: config),
+          ],
           if (review != null) ...[
             const SizedBox(height: 8),
             _MyReview(review: review!, onEdit: () => showReviewSheet(context, order: o, existing: review)),
@@ -443,6 +453,149 @@ class _MyReview extends StatelessWidget {
             ),
           ),
           TextButton(onPressed: onEdit, child: const Text('Cambiar')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pidió con transferencia y todavía no sube la captura (y nadie ha marcado el pago).
+/// Se ofrece hasta 3 días después de la entrega, por si paga al recibir su pan.
+bool proofMissing(BakeryOrder o, DateTime now) {
+  if (o.paymentMethod != PaymentMethod.transferencia) return false;
+  if (o.paymentProofPath != null || o.paymentVerified || o.status == OrderStatus.cancelado) return false;
+  return dayDateOf(o.deliveryDate).compareTo(dateKey(now.subtract(const Duration(days: 3)))) >= 0;
+}
+
+/// "Falta tu captura": los datos para transferir y el botón para subirla.
+class _ProofLater extends StatefulWidget {
+  final BakeryOrder order;
+  final AppConfig? config;
+  const _ProofLater({required this.order, this.config});
+
+  @override
+  State<_ProofLater> createState() => _ProofLaterState();
+}
+
+class _ProofLaterState extends State<_ProofLater> {
+  bool _busy = false;
+
+  Future<void> _upload() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 80);
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    if (!mounted) return;
+    // Se ve antes de mandarla: ya enviada no se cambia (para eso está el chat).
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Mandar esta captura?'),
+        content: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Image.memory(bytes, height: 280, fit: BoxFit.contain, cacheHeight: 840),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Mandar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final o = widget.order;
+      final path = await Repo.instance.uploadPaymentProof(o.customerId, bytes);
+      await Repo.instance.attachPaymentProof(o.id, path);
+      HapticFeedback.mediumImpact();
+      messenger.showSnackBar(const SnackBar(content: Text('¡Listo! Ya le llegó tu captura a Panaderoso 🐻')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('No se pudo subir tu captura. Intenta de nuevo. ($e)')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final o = widget.order;
+    final cfg = widget.config;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7E4),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Pan.mielClara),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.receipt_long_rounded, color: Pan.caramelo, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Falta tu captura de la transferencia',
+                        style: TextStyle(fontWeight: FontWeight.w800, color: Pan.caramelo)),
+                    const SizedBox(height: 2),
+                    Text(
+                      cfg == null || cfg.clabe.isEmpty
+                          ? 'Cuando transfieras ${money(o.total)}, sube aquí tu captura.'
+                          : 'Cuando transfieras ${money(o.total)} a ${cfg.accountHolder} '
+                              '(${cfg.bankName}), sube aquí tu captura.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (cfg != null && cfg.clabe.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
+              decoration: BoxDecoration(
+                color: Pan.papel,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFF0E0C2)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText('CLABE ${cfg.clabe}',
+                        style: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.4, fontSize: 13)),
+                  ),
+                  IconButton(
+                    tooltip: 'Copiar CLABE',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.copy_rounded, color: Pan.caramelo, size: 20),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: cfg.clabe));
+                      HapticFeedback.lightImpact();
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(const SnackBar(content: Text('CLABE copiada ✓')));
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : _upload,
+              icon: _busy
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.upload_rounded),
+              label: Text(_busy ? 'Subiendo…' : 'Subir captura'),
+            ),
+          ),
         ],
       ),
     );
