@@ -414,6 +414,30 @@ class Repo {
   Future<void> updateOrder(String id, Map<String, dynamic> changes) =>
       _db.collection('orders').doc(id).update(changes);
 
+  /// Guarda un pedido que anotó el dueño a mano (ver logic/manual_orders.dart):
+  /// uno nuevo si [id] es null, o cambia ese. Va directo a Firestore (sin
+  /// hacerPedido): sin señal se queda en el celular y se sube solo después, así
+  /// que el Future puede tardar en terminar. Regresa el id del pedido.
+  (String, Future<void>) saveManualOrder(Map<String, dynamic> data, {String? id}) {
+    final orders = _db.collection('orders');
+    if (id != null) return (id, orders.doc(id).update(data));
+    final ref = orders.doc();
+    return (
+      ref.id,
+      ref.set({
+        ...data,
+        'paymentProofPath': null,
+        'nearNotified': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
+  }
+
+  /// Pedidos anotados a mano (para no volver a escribir el teléfono y la
+  /// dirección de quien ya te pidió así).
+  Stream<List<BakeryOrder>> manualOrders() =>
+      _db.collection('orders').where('manual', isEqualTo: true).snapshots().map(_toOrders);
+
   List<BakeryOrder> _toOrders(QuerySnapshot<Map<String, dynamic>> s) =>
       s.docs.map((d) => BakeryOrder.fromMap(d.id, d.data())).toList();
 

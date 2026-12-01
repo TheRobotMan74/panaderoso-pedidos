@@ -19,6 +19,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'day_route_map.dart';
 import 'history_page.dart';
+import 'manual_order_page.dart';
 import 'route_editor_page.dart';
 
 /// Pedidos en vivo, agrupados por día y horario.
@@ -202,10 +203,22 @@ class _OrdersPageState extends State<OrdersPage> {
             message: todayDone
                 ? 'Los pedidos de hoy ya se guardaron en el Historial, con lo que vendiste.'
                 : 'No hay pedidos pendientes. Cuando llegue uno, aparece aquí al momento.',
-            action: OutlinedButton.icon(
-              onPressed: _openHistory,
-              icon: const Icon(Icons.inventory_2_rounded),
-              label: const Text('Ver Historial'),
+            action: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _openHistory,
+                  icon: const Icon(Icons.inventory_2_rounded),
+                  label: const Text('Ver Historial'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => openManualOrder(context),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Pedido sin app'),
+                ),
+              ],
             ),
           );
         }
@@ -217,6 +230,7 @@ class _OrdersPageState extends State<OrdersPage> {
             selecting: _selecting,
             allPicked: picked == all.length,
             onStart: () => setState(() => _selected = {}),
+            onAdd: () => openManualOrder(context),
             onAll: () => setState(() => _selected = picked == all.length ? {} : all.map((o) => o.id).toSet()),
           ),
         ];
@@ -392,16 +406,19 @@ class _OrdersPageState extends State<OrdersPage> {
   }
 }
 
-/// Arriba de la lista: "Seleccionar varios" o, ya seleccionando, "Todos".
+/// Arriba de la lista: "Pedido sin app" (anotar uno a mano) y "Seleccionar
+/// varios" o, ya seleccionando, "Todos".
 class _SelectHeader extends StatelessWidget {
   final bool selecting;
   final bool allPicked;
   final VoidCallback onStart;
+  final VoidCallback onAdd;
   final VoidCallback onAll;
   const _SelectHeader({
     required this.selecting,
     required this.allPicked,
     required this.onStart,
+    required this.onAdd,
     required this.onAll,
   });
 
@@ -419,7 +436,15 @@ class _SelectHeader extends StatelessWidget {
                         key: const ValueKey('sel'),
                         style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
                       )
-                    : const SizedBox.shrink(key: ValueKey('nada')),
+                    : Align(
+                        key: const ValueKey('nada'),
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: onAdd,
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text('Pedido sin app'),
+                        ),
+                      ),
               ),
             ),
             TextButton.icon(
@@ -572,7 +597,9 @@ class _OrderCard extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Cancelar este pedido?'),
-        content: Text('Se le avisará a ${order.customerName}.'),
+        content: Text(order.manual
+            ? 'Lo anotaste a mano: no se le avisa a nadie.'
+            : 'Se le avisará a ${order.customerName}.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
@@ -630,14 +657,17 @@ class _OrderCard extends StatelessWidget {
                         ),
                       const SizedBox(width: 8),
                       Expanded(child: Text(o.customerName, style: theme.textTheme.titleMedium)),
+                      if (o.manual) ...[const ManualTag(), const SizedBox(width: 6)],
                       StatusChip(status: o.status),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  _line(Icons.place_outlined, o.address, theme.textTheme.bodyMedium!),
+                  // Los pedidos anotados a mano pueden ir sin dirección ni teléfono.
+                  if (o.address.isNotEmpty) _line(Icons.place_outlined, o.address, theme.textTheme.bodyMedium!),
                   if (o.addressNotes.isNotEmpty)
                     _line(Icons.sticky_note_2_outlined, o.addressNotes, theme.textTheme.bodySmall!),
-                  _line(Icons.phone_outlined, o.phone, theme.textTheme.bodySmall!, selectable: !selecting),
+                  if (o.phone.isNotEmpty)
+                    _line(Icons.phone_outlined, o.phone, theme.textTheme.bodySmall!, selectable: !selecting),
                   if (moved != null) _line(Icons.edit_calendar_rounded, moved, theme.textTheme.bodySmall!),
                   if (noPush)
                     Padding(
@@ -693,9 +723,11 @@ class _OrderCard extends StatelessWidget {
                               ? (o.cashCollected ? 'Efectivo, cobrado' : 'Efectivo, por cobrar')
                               : (o.paymentVerified
                                     ? 'Transferencia verificada'
-                                    : o.paymentProofPath == null
-                                        ? 'Transferencia, falta captura'
-                                        : 'Transferencia por revisar'),
+                                    : o.manual
+                                        ? 'Transferencia, por cobrar'
+                                        : o.paymentProofPath == null
+                                            ? 'Transferencia, falta captura'
+                                            : 'Transferencia por revisar'),
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
@@ -733,7 +765,7 @@ class _OrderCard extends StatelessWidget {
                                     ),
                                     child: Text(next.$2),
                                   ),
-                                if (o.status != OrderStatus.entregado)
+                                if (o.status != OrderStatus.entregado && (o.hasLocation || o.address.isNotEmpty))
                                   OutlinedButton.icon(
                                     onPressed: _directions,
                                     icon: const Icon(Icons.directions_rounded, size: 18),
@@ -753,6 +785,12 @@ class _OrderCard extends StatelessWidget {
                                   OutlinedButton(
                                     onPressed: () => Repo.instance.updateOrder(o.id, {'cashCollected': true}),
                                     child: const Text('Cobrado'),
+                                  ),
+                                if (o.manual && o.status != OrderStatus.cancelado)
+                                  OutlinedButton.icon(
+                                    onPressed: () => openManualOrder(context, editing: o),
+                                    icon: const Icon(Icons.edit_rounded, size: 18),
+                                    label: const Text('Cambiar'),
                                   ),
                                 if (o.status != OrderStatus.entregado)
                                   TextButton(

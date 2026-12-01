@@ -74,8 +74,9 @@ class DeliveryTracker extends ChangeNotifier {
   static List<BakeryOrder> _pendingOn(List<BakeryOrder> orders, String date) =>
       orders.where((o) => o.deliveryDate == date && o.isPending).toList();
 
+  /// Los pedidos anotados a mano no tienen cuenta (customerId vacío): no ven el mapa.
   static List<String> _viewersOf(List<BakeryOrder> orders) =>
-      orders.map((o) => o.customerId).toSet().toList()..sort();
+      orders.map((o) => o.customerId).where((id) => id.isNotEmpty).toSet().toList()..sort();
 
   /// Empieza a compartir el reparto [day] (id del día; hoy puede haber varios,
   /// por ejemplo Acuity a las 7:45 y a domicilio al mediodía). Sus pedidos

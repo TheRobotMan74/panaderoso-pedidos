@@ -12,6 +12,7 @@ import '../market/market_pos_page.dart' show MarketSaleTile;
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'manual_order_page.dart';
 import 'orders_page.dart' show DeleteOrderButton;
 
 /// Historial: los días ya repartidos, mes por mes, con lo que se vendió.
@@ -62,7 +63,18 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Historial')),
+      appBar: AppBar(
+        title: const Text('Historial'),
+        actions: [
+          // Para que cuente lo que vendiste a alguien sin la app.
+          TextButton.icon(
+            onPressed: () => openManualOrder(context),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Pedido sin app'),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
       body: Column(
         children: [
           _MonthSwitcher(
@@ -372,11 +384,18 @@ class _DayCard extends StatelessWidget {
             for (final o in sorted)
               ListTile(
                 contentPadding: const EdgeInsets.only(left: 12, right: 4),
-                title: Text(
-                  o.customerName,
-                  style: theme.textTheme.titleSmall!.copyWith(
-                    decoration: o.status == OrderStatus.cancelado ? TextDecoration.lineThrough : null,
-                  ),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        o.customerName,
+                        style: theme.textTheme.titleSmall!.copyWith(
+                          decoration: o.status == OrderStatus.cancelado ? TextDecoration.lineThrough : null,
+                        ),
+                      ),
+                    ),
+                    if (o.manual) ...[const SizedBox(width: 6), const ManualTag()],
+                  ],
                 ),
                 subtitle: Text(
                   '${itemsLabel(o.items)}\n'
@@ -527,7 +546,12 @@ class _OrderSheetState extends State<_OrderSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(o.customerName, style: theme.textTheme.titleLarge),
+            Row(
+              children: [
+                Flexible(child: Text(o.customerName, style: theme.textTheme.titleLarge)),
+                if (o.manual) ...[const SizedBox(width: 8), const ManualTag()],
+              ],
+            ),
             const SizedBox(height: 4),
             Text('${capitalize(dayLabel(o.deliveryDate))} · ${money(o.total)}', style: theme.textTheme.bodySmall),
             const SizedBox(height: 2),
@@ -536,7 +560,7 @@ class _OrderSheetState extends State<_OrderSheet> {
             for (final it in o.items)
               Text('${productArt(it.name).$1} ${itemLabel(it)}${it.isGift ? ' · regalo' : ''}',
                   style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700)),
-            if (!isCash) ...[
+            if (!isCash && !o.manual) ...[
               const SizedBox(height: 14),
               FutureBuilder<String?>(
                 future: _proof,
@@ -585,6 +609,20 @@ class _OrderSheetState extends State<_OrderSheet> {
               )
             else if (!cancelled)
               Text('Ya está pagado ✓', textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
+            if (o.manual && !cancelled)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          final nav = Navigator.of(context)..pop();
+                          nav.push(MaterialPageRoute<void>(builder: (_) => ManualOrderPage(editing: o)));
+                        },
+                  icon: const Icon(Icons.edit_rounded),
+                  label: const Text('Cambiar pedido'),
+                ),
+              ),
           ],
         ),
       ),

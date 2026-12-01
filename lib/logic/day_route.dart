@@ -58,12 +58,14 @@ double dayRouteMeters(List<BakeryOrder> route, AppConfig cfg) {
 }
 
 /// Para el mapa del cliente: cuántas entregas pendientes van antes de la suya.
+/// Los pedidos anotados a mano (sin cuenta) cuentan como parada pero no llevan
+/// renglón propio.
 Map<String, int> aheadByCustomer(List<BakeryOrder> route) {
   final out = <String, int>{};
   var count = 0;
   for (final o in route) {
     if (!o.isPending) continue;
-    out.putIfAbsent(o.customerId, () => count);
+    if (o.customerId.isNotEmpty) out.putIfAbsent(o.customerId, () => count);
     count++;
   }
   return out;
