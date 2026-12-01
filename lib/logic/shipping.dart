@@ -42,12 +42,27 @@ class ShippingRules {
   /// para acercarse a lo que de verdad se maneja (1.3 = 30% más).
   final double roadFactor;
 
+  /// Hasta cuántos km (de camino, solo la ida) se lleva a domicilio. null = a cualquier distancia.
+  /// Aplica aunque el cobro de envío esté apagado.
+  final double? maxKm;
+
+  /// Desde cuántos km (de camino) se pide un mínimo de piezas. null = no hay mínimo.
+  /// 0 = el mínimo es para todos los pedidos a domicilio.
+  final double? minPiecesFromKm;
+
+  /// Piezas mínimas (las que se pagan) cuando la casa está a [minPiecesFromKm] o más.
+  /// 0 o 1 = sin mínimo.
+  final int minPieces;
+
   const ShippingRules({
     this.enabled = false,
     this.pricePerKm = 2.8,
     this.tiers = defaultTiers,
     this.roundTo = 5,
     this.roadFactor = 1.3,
+    this.maxKm,
+    this.minPiecesFromKm,
+    this.minPieces = 0,
   });
 
   static const defaultTiers = [
@@ -95,6 +110,9 @@ class ShippingRules {
       pricePerKm: pricePerKm,
       roundTo: roundTo,
       roadFactor: roadFactor,
+      maxKm: maxKm,
+      minPiecesFromKm: minPiecesFromKm,
+      minPieces: minPieces,
       tiers: [
         const ShippingTier(1, 1.0),
         if (free != 2) ShippingTier(2, share),
@@ -110,7 +128,56 @@ class ShippingRules {
         tiers: tiers,
         roundTo: roundTo,
         roadFactor: roadFactor,
+        maxKm: maxKm,
+        minPiecesFromKm: minPiecesFromKm,
+        minPieces: minPieces,
       );
+
+  /// Copia con otra zona de reparto (lo de "Hasta dónde llevas" en Ajustes).
+  /// null quita el límite; un mínimo de 0 o 1 pieza = sin mínimo.
+  ShippingRules withLimits({double? maxKm, double? minPiecesFromKm, int minPieces = 0}) {
+    final pieces = math.max(0, minPieces);
+    final hasMin = minPiecesFromKm != null && pieces > 1;
+    return ShippingRules(
+      enabled: enabled,
+      pricePerKm: pricePerKm,
+      tiers: tiers,
+      roundTo: roundTo,
+      roadFactor: roadFactor,
+      maxKm: maxKm == null || maxKm <= 0 ? null : maxKm,
+      minPiecesFromKm: hasMin ? math.max(0.0, minPiecesFromKm) : null,
+      minPieces: hasMin ? pieces : 0,
+    );
+  }
+
+  /// ¿Hay alguna regla de distancia (máximo de km o pedido mínimo)?
+  bool get hasLimits => maxKm != null || (minPiecesFromKm != null && minPieces > 1);
+
+  /// Si un pedido a domicilio de [pieces] piezas a [km] (de camino) no se puede
+  /// hacer, por qué. null = sí se puede. El servidor (hacerPedido y cambiarDireccion)
+  /// hace la misma revisión con limiteEnvio.
+  DeliveryLimit? limitFor({required double km, required int pieces}) {
+    final max = maxKm;
+    if (max != null && km > max + 1e-9) return TooFar(km: km, maxKm: max);
+    final from = minPiecesFromKm;
+    if (from != null && minPieces > 1 && km >= from - 1e-9 && pieces < minPieces) {
+      return TooFew(km: km, fromKm: from, minPieces: minPieces, pieces: pieces);
+    }
+    return null;
+  }
+
+  /// Como [limitFor], desde el punto de salida a la casa. null si falta alguno de
+  /// los dos puntos en el mapa (no se puede medir, así que no se detiene el pedido).
+  DeliveryLimit? limitForTrip({
+    required double? baseLat,
+    required double? baseLng,
+    required double? homeLat,
+    required double? homeLng,
+    required int pieces,
+  }) {
+    final km = tripKm(baseLat: baseLat, baseLng: baseLng, homeLat: homeLat, homeLng: homeLng);
+    return km == null ? null : limitFor(km: km, pieces: pieces);
+  }
 
   /// Km de ida (aproximados por calle) del punto de salida a la casa del cliente.
   /// null si falta alguno de los dos puntos.
@@ -155,6 +222,9 @@ class ShippingRules {
         'tiers': tiers.map((t) => t.toMap()).toList(),
         'roundTo': roundTo,
         'roadFactor': roadFactor,
+        'maxKm': maxKm,
+        'minPiecesFromKm': minPiecesFromKm,
+        'minPieces': minPieces,
       };
 
   factory ShippingRules.fromMap(Map<String, dynamic>? m) {
@@ -168,6 +238,54 @@ class ShippingRules {
       tiers: (tiers == null || tiers.isEmpty) ? defaultTiers : tiers,
       roundTo: (m['roundTo'] as num?)?.toInt() ?? 5,
       roadFactor: (m['roadFactor'] as num?)?.toDouble() ?? 1.3,
+      maxKm: (m['maxKm'] as num?)?.toDouble(),
+      minPiecesFromKm: (m['minPiecesFromKm'] as num?)?.toDouble(),
+      minPieces: (m['minPieces'] as num?)?.toInt() ?? 0,
     );
   }
+}
+
+/// Por qué no se puede llevar un pedido a domicilio (ver [ShippingRules.limitFor]).
+sealed class DeliveryLimit {
+  /// Km de camino, solo la ida, a la casa del cliente.
+  final double km;
+  const DeliveryLimit({required this.km});
+
+  /// Lo que se le dice al cliente: el mismo texto que manda el servidor
+  /// (limiteEnvio en functions/index.js).
+  String get message;
+}
+
+/// La casa queda más lejos de lo que se lleva a domicilio.
+class TooFar extends DeliveryLimit {
+  final double maxKm;
+  const TooFar({required super.km, required this.maxKm});
+
+  @override
+  String get message => 'Tu dirección queda a ≈ ${kmLabel(km)} y por ahora llevamos a domicilio '
+      'hasta ${kmLabel(maxKm)}. Escríbenos por WhatsApp y vemos cómo le hacemos.';
+}
+
+/// Lejos, el pedido necesita más piezas.
+class TooFew extends DeliveryLimit {
+  final double fromKm;
+  final int minPieces;
+  final int pieces;
+  const TooFew({required super.km, required this.fromKm, required this.minPieces, required this.pieces});
+
+  /// Cuántas piezas le faltan.
+  int get missing => minPieces - pieces;
+
+  @override
+  String get message => fromKm <= 0
+      ? 'El pedido mínimo a domicilio es de $minPieces piezas. '
+          'Te falta${missing == 1 ? '' : 'n'} $missing.'
+      : 'Tu dirección queda a ≈ ${kmLabel(km)}. Desde ${kmLabel(fromKm)}, el pedido mínimo '
+          'es de $minPieces piezas. Te falta${missing == 1 ? '' : 'n'} $missing.';
+}
+
+/// "12 km", "12.5 km" (un decimal solo si hace falta).
+String kmLabel(double km) {
+  final r = (km * 10).round() / 10;
+  return r == r.roundToDouble() ? '${r.toInt()} km' : '${r.toStringAsFixed(1)} km';
 }

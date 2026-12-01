@@ -24,6 +24,7 @@ import 'bear_secret.dart';
 import 'checkout_page.dart';
 import 'contact_card.dart';
 import 'day_request_sheet.dart';
+import 'delivery_limit_notice.dart';
 import 'flavor_picker.dart';
 import 'my_orders_page.dart';
 import 'product_detail_page.dart';
@@ -47,6 +48,22 @@ class _CustomerHomeState extends State<CustomerHome> {
 
   /// El secreto del oso (agitar el celular o tocar 7 veces "Panaderoso").
   final _secret = GlobalKey<BearSecretState>();
+
+  /// Para avisar en la barra del carrito si a su casa hay pedido mínimo (o no llegamos).
+  late final Stream<AppConfig> _config = Repo.instance.config();
+
+  /// Lo que la barra del carrito dice en vez de "Elige día y horario" (null = eso).
+  String? _cartNote(AppConfig? cfg) {
+    if (cfg == null || _cart.isEmpty || !cfg.shipping.hasLimits) return null;
+    final home = widget.user.addresses.firstOrNull;
+    return cartBarNote(cfg.shipping.limitForTrip(
+      baseLat: cfg.baseLat,
+      baseLng: cfg.baseLng,
+      homeLat: home?.lat ?? widget.user.lat,
+      homeLng: home?.lng ?? widget.user.lng,
+      pieces: _cart.pieces,
+    ));
+  }
 
   @override
   void initState() {
@@ -173,13 +190,17 @@ class _CustomerHomeState extends State<CustomerHome> {
             // En pantalla ancha la barra del carrito no se estira de lado a lado.
             child: MaxWidth(
               maxWidth: 560,
-              child: ListenableBuilder(
-                listenable: _cart,
-                builder: (context, _) => _CartBar(
-                  visible: _tab == 0 && !_cart.isEmpty,
-                  pieces: _cart.pieces,
-                  total: _cart.subtotal,
-                  onTap: _openCheckout,
+              child: StreamBuilder<AppConfig>(
+                stream: _config,
+                builder: (context, cfg) => ListenableBuilder(
+                  listenable: _cart,
+                  builder: (context, _) => _CartBar(
+                    visible: _tab == 0 && !_cart.isEmpty,
+                    pieces: _cart.pieces,
+                    total: _cart.subtotal,
+                    note: _cartNote(cfg.data),
+                    onTap: _openCheckout,
+                  ),
                 ),
               ),
             ),
@@ -356,8 +377,17 @@ class _CartBar extends StatefulWidget {
   final bool visible;
   final int pieces;
   final double total;
+
+  /// Aviso en vez de "Elige día y horario" (p. ej. el pedido mínimo a su casa).
+  final String? note;
   final VoidCallback onTap;
-  const _CartBar({required this.visible, required this.pieces, required this.total, required this.onTap});
+  const _CartBar({
+    required this.visible,
+    required this.pieces,
+    required this.total,
+    this.note,
+    required this.onTap,
+  });
 
   @override
   State<_CartBar> createState() => _CartBarState();
@@ -426,15 +456,23 @@ class _CartBarState extends State<_CartBar> with SingleTickerProviderStateMixin 
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Ver mi pedido',
+                          const Text('Ver mi pedido',
                               style: TextStyle(color: Pan.crema, fontWeight: FontWeight.w800, fontSize: 16)),
-                          Text('Elige día y horario',
-                              style: TextStyle(color: Color(0xFFCDB89C), fontSize: 12.5)),
+                          Text(
+                            widget.note ?? 'Elige día y horario',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: widget.note == null ? const Color(0xFFCDB89C) : Pan.mielClara,
+                              fontSize: 12.5,
+                              fontWeight: widget.note == null ? null : FontWeight.w700,
+                            ),
+                          ),
                         ],
                       ),
                     ),

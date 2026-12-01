@@ -2,11 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../logic/cart.dart';
 import '../../logic/geo.dart' show distanceLabel;
 import '../../logic/promos.dart';
 import '../../logic/schedule.dart';
+import '../../logic/shipping.dart';
 import '../../logic/stock.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
@@ -20,7 +22,10 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'day_request_sheet.dart';
 import 'addresses.dart';
+import 'contact_card.dart' show contactPhoneOf;
+import 'delivery_limit_notice.dart';
 import 'flavor_picker.dart';
+import 'my_orders_page.dart' show whatsAppUrl;
 
 /// Confirmar pedido: día, horario, forma de pago y captura de transferencia.
 /// [initialDate] y [initialSlot] llegan ya puestos cuando viene de "¡Abrimos el
@@ -201,6 +206,21 @@ class _CheckoutPageState extends State<CheckoutPage> {
     return ok == true;
   }
 
+  /// Su dirección queda fuera de la zona de reparto: WhatsApp con el mensaje ya escrito.
+  Future<void> _whatsAppFar(AppConfig cfg, DeliveryLimit limit) async {
+    final u = widget.user;
+    final where = _dest?.address ?? u.address;
+    final text = 'Hola Panaderoso 🐻, soy ${u.name}. Quiero hacer un pedido '
+        '(${widget.cart.pieces} pieza${widget.cart.pieces == 1 ? '' : 's'}) pero mi dirección'
+        '${where.isEmpty ? '' : ' ($where)'} queda a ≈ ${kmLabel(limit.km)}. ¿Me lo pueden llevar?';
+    final ok = await launchUrl(whatsAppUrl(contactPhoneOf(cfg), text), mode: LaunchMode.externalApplication)
+        .catchError((_) => false);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('No se pudo abrir WhatsApp. ¿Lo tienes instalado?')));
+    }
+  }
+
   /// Sugerir otro día, con lo que trae en el carrito como el pan que quiere.
   void _suggestDay() => showDayRequestSheet(
         context,
@@ -258,14 +278,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final byId = {for (final p in products) p.id: p};
     final need = needByGroup(cart.items, byId);
     final over = day == null ? const <String>[] : overLimit(day, stocks[day.date], need);
-    // La captura de la transferencia ya no es obligatoria para pedir: se puede subir
-    // después desde Mis pedidos.
-    final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty;
     final d = Motion.of(context, Motion.medio);
     final u = widget.user;
     final dest = _dest;
     final pickup = day?.pickup;
-    _km = pickup != null || !cfg.shipping.enabled
+    // Todos los días abiertos son de punto fijo: todavía no se ve su dirección.
+    final onlyPickupDays = day == null && days.isNotEmpty && days.every((d) => d.isPickup);
+    // Km de camino a la dirección elegida (null en día especial o si falta el mapa).
+    final tripKm = pickup != null || onlyPickupDays
         ? null
         : cfg.shipping.tripKm(
             baseLat: cfg.baseLat,
@@ -273,7 +293,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
             homeLat: dest != null ? dest.lat : u.lat,
             homeLng: dest != null ? dest.lng : u.lng,
           );
+    _km = cfg.shipping.enabled ? tripKm : null;
     _fee = _km == null ? 0 : cfg.shipping.feeFor(km: _km!, pieces: cart.pieces);
+    // Muy lejos, o muy poquito para lo lejos que está (Ajustes → Envío). El servidor
+    // hace la misma revisión; aquí se ve antes de pedir, con qué puede hacer.
+    final limit = tripKm == null || cart.isEmpty ? null : cfg.shipping.limitFor(km: tripKm, pieces: cart.pieces);
+    // La captura de la transferencia ya no es obligatoria para pedir: se puede subir
+    // después desde Mis pedidos.
+    final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty && limit == null;
     final total = cart.subtotal + _fee;
 
     // Pan gratis que le va a tocar (el servidor lo vuelve a revisar y lo pone).
@@ -307,6 +334,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
       hint = 'Elige el día de entrega.';
     } else if (over.isNotEmpty) {
       hint = 'Ese día ya no alcanza el pan para tu pedido. Quita algunas piezas o elige otro día.';
+    } else if (limit is TooFew) {
+      hint = 'Para llevarlo a esta dirección te falta${limit.missing == 1 ? '' : 'n'} '
+          '${limit.missing} pieza${limit.missing == 1 ? '' : 's'}.';
+    } else if (limit is TooFar) {
+      hint = 'Esta dirección queda fuera de la zona de reparto.';
     } else if (_slot == null) {
       hint = 'Elige un horario.';
     }
@@ -545,7 +577,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         if (pickup != null) ...[
           const SectionTitle('Entregar en'),
           PickupDayNotice(day: day!, showDate: false),
-        ] else if (day == null && days.isNotEmpty && days.every((d) => d.isPickup)) ...[
+        ] else if (onlyPickupDays) ...[
           // Todos los días abiertos son de punto fijo: no tiene caso mostrar su casa.
           const SectionTitle('Entregar en'),
           const PanCard(
@@ -571,8 +603,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 trailing: TextButton(onPressed: _chooseAddress, child: const Text('Cambiar')),
               ),
             ),
+          // Muy lejos o le faltan piezas: se ve aquí mismo, antes de pedir.
+          if (limit != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: DeliveryLimitNotice(
+                limit: limit,
+                pickupDays: days.any((d) => d.isPickup),
+                onAddMore: () => Navigator.pop(context),
+                onChangeAddress: u.addresses.length > 1 ? _chooseAddress : null,
+                onWhatsApp: () => _whatsAppFar(cfg, limit),
+              ),
+            )
           // El envío depende de la dirección: que se vea aquí mismo al cambiarla.
-          if (_km != null)
+          else if (_km != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
               child: Text(

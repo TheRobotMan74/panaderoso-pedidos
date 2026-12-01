@@ -57,6 +57,26 @@ class _SettingsFormState extends State<_SettingsForm> {
     text: widget.initial.shipping.freeFromPieces()?.toString() ?? '',
   )..addListener(_refresh);
 
+  /// Zona de reparto: hasta cuántos km se lleva (vacío = sin límite).
+  late final _maxKm = TextEditingController(text: _kmText(widget.initial.shipping.maxKm))
+    ..addListener(_refresh);
+
+  /// Desde cuántos km se pide un mínimo de piezas (vacío = sin mínimo).
+  late final _minFromKm = TextEditingController(text: _kmText(widget.initial.shipping.minPiecesFromKm))
+    ..addListener(_refresh);
+
+  /// Piezas mínimas lejos.
+  late final _minPieces = TextEditingController(
+    text: widget.initial.shipping.minPieces > 1 ? widget.initial.shipping.minPieces.toString() : '',
+  )..addListener(_refresh);
+
+  static String _kmText(double? km) => km == null ? '' : _short(km);
+
+  static double? _kmOf(TextEditingController c) {
+    final v = double.tryParse(c.text.replaceAll(',', '.').replaceAll('km', '').trim());
+    return v?.clamp(0, 500).toDouble();
+  }
+
   /// Para que el ejemplo de cuánto se cobra cambie mientras escribes.
   void _refresh() => setState(() {});
 
@@ -75,6 +95,11 @@ class _SettingsFormState extends State<_SettingsForm> {
         .withSimpleTiers(
           smallShare: pct == null ? old.smallOrderShare : pct.clamp(0, 100) / 100,
           freeFrom: freeText.isEmpty ? null : (free ?? old.freeFromPieces())?.clamp(2, 999),
+        )
+        .withLimits(
+          maxKm: _kmOf(_maxKm),
+          minPiecesFromKm: _kmOf(_minFromKm),
+          minPieces: (int.tryParse(_minPieces.text.trim()) ?? 0).clamp(0, 999),
         );
   }
   late final _nearMeters = TextEditingController(text: widget.initial.nearAlertMeters.toString());
@@ -253,6 +278,58 @@ class _SettingsFormState extends State<_SettingsForm> {
         ),
         const SizedBox(height: 12),
         ShippingExamples(rules: shipping),
+        const SizedBox(height: 22),
+        Text('Hasta dónde llevas', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 2),
+        Text(
+          'Para no perder en la gasolina con pedidos chicos que quedan lejos. El cliente lo ve '
+          'antes de pedir. Los días de punto fijo y el mercadito no cambian.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _minFromKm,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Lejos, desde',
+                  hintText: 'ej. 10',
+                  suffixText: 'km',
+                  helperText: 'Vacío = sin mínimo\n0 = todos los pedidos',
+                  helperMaxLines: 2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _minPieces,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Pedido mínimo',
+                  hintText: 'ej. 6',
+                  suffixText: 'piezas',
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _maxKm,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Llevar a domicilio hasta',
+            hintText: 'ej. 20',
+            suffixText: 'km',
+            helperText: 'Vacío = a cualquier distancia',
+          ),
+        ),
+        const SizedBox(height: 12),
+        DeliveryZoneSummary(rules: shipping),
         const Divider(height: 40),
         const SectionTitle('Reparto', padding: EdgeInsets.fromLTRB(4, 4, 4, 10)),
         TextField(
@@ -452,6 +529,68 @@ class _SettingsFormState extends State<_SettingsForm> {
 }
 
 /// "2 a 5 piezas", "2 piezas" o "2 piezas o más", según desde cuántas es gratis.
+/// Cómo quedan las reglas de "Hasta dónde llevas", con lo que cuesta ir y volver
+/// (para decidir con números antes de guardar).
+class DeliveryZoneSummary extends StatelessWidget {
+  final ShippingRules rules;
+  const DeliveryZoneSummary({super.key, required this.rules});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final from = rules.minPiecesFromKm;
+    final max = rules.maxKm;
+    final hasMin = from != null && rules.minPieces > 1;
+    final lines = [
+      if (hasMin && from <= 0) '🧺 Todos los pedidos a domicilio: mínimo ${rules.minPieces} piezas.',
+      if (hasMin && from > 0) ...[
+        '✅ Hasta ${kmLabel(from)}: piden lo que quieran.',
+        if (max == null || max > from)
+          '🧺 ${max == null ? 'Desde ${kmLabel(from)}' : 'De ${kmLabel(from)} a ${kmLabel(max)}'}: '
+              'mínimo ${rules.minPieces} piezas.',
+      ],
+      if (!hasMin && max != null) '✅ Hasta ${kmLabel(max)}: piden lo que quieran.',
+      if (max != null)
+        '🚫 Más de ${kmLabel(max)}: no se lleva a domicilio. Le sale escribirte por WhatsApp '
+            'o elegir un día de punto fijo.',
+    ];
+    // Lo que cuesta ir y volver al punto más lejos que se lleva (o a donde empieza el mínimo).
+    final far = max ?? (hasMin && from > 0 ? from : null);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: rules.hasLimits ? Pan.mielClara.withValues(alpha: 0.45) : Pan.harina.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: lines.isEmpty
+          ? Text('Así como está, se lleva a cualquier distancia y sin pedido mínimo.',
+              style: theme.textTheme.bodySmall)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Así queda', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                for (final l in lines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(l, style: theme.textTheme.bodySmall),
+                  ),
+                if (far != null && far > 0 && rules.pricePerKm > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Ir y volver a ${kmLabel(far)} ≈ ${money((far * 2 * rules.pricePerKm).roundToDouble())} '
+                    'de gasolina (a ${money(rules.pricePerKm)} por km). Los km son de camino, '
+                    'como el envío.',
+                    style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
+                  ),
+                ],
+              ],
+            ),
+    );
+  }
+}
+
 String smallOrderLabel(int? freeFrom) {
   if (freeFrom == null) return '2 piezas o más';
   if (freeFrom <= 3) return '2 piezas';
