@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../logic/feedback.dart';
 import '../../logic/flavors.dart';
 import '../../logic/schedule.dart';
+import '../../logic/shipping.dart' show TooFew;
 import '../../models.dart';
 import '../../services/repo.dart';
 import '../feedback_widgets.dart';
@@ -177,8 +178,34 @@ class _OrderCard extends StatelessWidget {
     if (a == null || !context.mounted) return;
     if (a.sameAs(address: o.address, lat: o.lat, lng: o.lng) && a.notes == o.addressNotes) return;
 
-    // Cuánto queda el envío (el servidor hace la misma cuenta).
     final cfg = config;
+    // La dirección nueva también tiene que quedar en la zona de reparto (el servidor
+    // lo vuelve a revisar).
+    final limit = cfg?.shipping.limitForTrip(
+      baseLat: cfg.baseLat,
+      baseLng: cfg.baseLng,
+      homeLat: a.lat,
+      homeLng: a.lng,
+      pieces: o.loyaltyPieces ?? o.paidPieces,
+    );
+    if (limit != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('No llegamos a esa dirección con este pedido'),
+          content: Text([
+            limit.message,
+            if (limit is TooFew) 'Si necesitas que llegue ahí, escríbenos por WhatsApp 🐻',
+          ].join('\n\n')),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    // Cuánto queda el envío (el servidor hace la misma cuenta).
     final newFee = cfg == null
         ? o.shippingFee
         : cfg.shipping.feeForTrip(

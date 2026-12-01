@@ -314,6 +314,39 @@ function costoEnvio(config, lat, lng, piezas) {
   return Math.min(10000, Math.ceil((bruto - 1e-9) / redondeo) * redondeo);
 }
 
+// Zona de reparto: igual que ShippingRules.limitFor en lib/logic/shipping.dart.
+// Regresa el mensaje para el cliente si el pedido a domicilio no se puede hacer
+// (la casa queda más lejos de shipping.maxKm, o está a shipping.minPiecesFromKm o
+// más y trae menos de shipping.minPieces piezas), o null si sí se puede. Aplica
+// aunque el cobro de envío esté apagado. Sin punto de salida o sin la casa en el
+// mapa no se puede medir y no se detiene el pedido.
+function limiteEnvio(config, lat, lng, piezas) {
+  const r = config.shipping || {};
+  const baseLat = config.baseLat;
+  const baseLng = config.baseLng;
+  if (typeof baseLat !== 'number' || typeof baseLng !== 'number' || lat === null || lng === null) return null;
+  const factor = typeof r.roadFactor === 'number' ? r.roadFactor : 1.3;
+  const km = distanciaMetros(baseLat, baseLng, lat, lng) / 1000 * factor;
+  const kmTexto = (v) => {
+    const x = Math.round(v * 10) / 10;
+    return `${Number.isInteger(x) ? x : x.toFixed(1)} km`;
+  };
+  if (typeof r.maxKm === 'number' && r.maxKm > 0 && km > r.maxKm + 1e-9) {
+    return `Tu dirección queda a ≈ ${kmTexto(km)} y por ahora llevamos a domicilio hasta ${kmTexto(r.maxKm)}.`
+      + ' Escríbenos por WhatsApp y vemos cómo le hacemos.';
+  }
+  const desde = r.minPiecesFromKm;
+  const minimo = typeof r.minPieces === 'number' ? Math.round(r.minPieces) : 0;
+  if (typeof desde === 'number' && minimo > 1 && km >= desde - 1e-9 && piezas < minimo) {
+    const faltan = minimo - piezas;
+    const te = `Te falta${faltan === 1 ? '' : 'n'} ${faltan}.`;
+    return desde <= 0
+      ? `El pedido mínimo a domicilio es de ${minimo} piezas. ${te}`
+      : `Tu dirección queda a ≈ ${kmTexto(km)}. Desde ${kmTexto(desde)}, el pedido mínimo es de ${minimo} piezas. ${te}`;
+  }
+  return null;
+}
+
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const rad = (d) => d * Math.PI / 180;
   const dLat = rad(lat2 - lat1);
@@ -595,6 +628,10 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     // Piezas compradas: las que pagan, cuentan para el envío y para la tarjeta.
     const pagadas = items.reduce((s, i) => s + i.qty, 0);
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
+    // Muy lejos o muy poquito para lo lejos que está (Ajustes → Envío). La app ya
+    // se lo enseña antes de pedir; esto es por si trae una versión vieja.
+    const fueraDeZona = punto ? null : limiteEnvio(config, lat, lng, pagadas);
+    if (fueraDeZona) throw new HttpsError('failed-precondition', fueraDeZona);
     const shippingFee = punto ? 0 : costoEnvio(config, lat, lng, pagadas);
     // Lo que el cliente vio en su pantalla. Si no es lo mismo (por ejemplo, cambiaste
     // el precio por km mientras pedía), no se hace el pedido: la app le enseña el
@@ -774,6 +811,9 @@ exports.cambiarDireccion = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (
     const pagadas = typeof o.lealtadPiezas === 'number' ? o.lealtadPiezas
       : items.filter((it) => !it.regalo).reduce((s, it) => s + (Number(it.qty) || 0), 0);
     const subtotal = items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
+    // La nueva dirección también tiene que quedar dentro de la zona de reparto.
+    const fueraDeZona = limiteEnvio(config, lat, lng, pagadas);
+    if (fueraDeZona) throw new HttpsError('failed-precondition', fueraDeZona);
     const fee = costoEnvio(config, lat, lng, pagadas);
 
     if (promo && promo.exists && promo.get('bienvenida.orderId') === orderRef.id) {
