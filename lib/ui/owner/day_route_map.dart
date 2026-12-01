@@ -22,8 +22,9 @@ const slotColors = [Pan.caramelo, Pan.cielo, Pan.salvia, Pan.ciruela, Pan.terrac
 Color colorForSlot(List<String> slots, String slot) =>
     slotColors[slots.indexOf(slot).clamp(0, 99) % slotColors.length];
 
-/// Mapa del día al final de la lista de pedidos: un puntito numerado por casa,
-/// del color de su horario, unidos en el orden de la ruta.
+/// Mapa del día (dentro de la tarjeta plegable de Pedidos, ver
+/// route_map_card.dart): un puntito numerado por casa, del color de su
+/// horario, unidos en el orden de la ruta.
 class DayRouteMap extends StatefulWidget {
   final String date;
 
@@ -43,6 +44,9 @@ class DayRouteMap extends StatefulWidget {
   /// Solo el mapa (para la pantalla de ordenar): sin título, leyenda ni botones.
   final bool compact;
 
+  /// Dentro de una tarjeta que ya dice qué día es: sin título ni marco propio.
+  final bool embedded;
+
   const DayRouteMap({
     super.key,
     required this.date,
@@ -52,6 +56,7 @@ class DayRouteMap extends StatefulWidget {
     this.manual = false,
     this.onEdit,
     this.compact = false,
+    this.embedded = false,
   });
 
   @override
@@ -77,6 +82,12 @@ class _DayRouteMapState extends State<DayRouteMap> {
   void didUpdateWidget(DayRouteMap old) {
     super.didUpdateWidget(old);
     _buildMarkers();
+    // Cambiaste de día: la cámara se va a las casas del otro día.
+    if (old.date != widget.date) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fit();
+      });
+    }
   }
 
   /// Los íconos con número se dibujan una vez y solo se rehacen si algo cambió.
@@ -217,7 +228,7 @@ class _DayRouteMapState extends State<DayRouteMap> {
         1000;
 
     final map = SizedBox(
-      height: widget.compact ? 220 : 340,
+      height: widget.compact ? 220 : (widget.embedded ? 300 : 340),
       child: located.isEmpty
           ? const EmptyState(
               title: 'Sin casas marcadas',
@@ -259,22 +270,26 @@ class _DayRouteMapState extends State<DayRouteMap> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(
-          'Ruta del ${dayLabel(widget.date).split(' ').take(2).join(' ')}',
-          trailing: located.isEmpty
-              ? null
-              : Text(
-                  '${widget.manual ? 'A mano · ' : ''}≈ ${distanceLabel(km * 1000)}',
-                  style: theme.textTheme.bodySmall,
-                ),
-        ),
-        PanCard(
-          padding: EdgeInsets.zero,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(Pan.radio),
-            child: map,
+        if (widget.embedded)
+          ClipRRect(borderRadius: BorderRadius.circular(16), child: map)
+        else ...[
+          SectionTitle(
+            'Ruta del ${dayLabel(widget.date).split(' ').take(2).join(' ')}',
+            trailing: located.isEmpty
+                ? null
+                : Text(
+                    '${widget.manual ? 'A mano · ' : ''}≈ ${distanceLabel(km * 1000)}',
+                    style: theme.textTheme.bodySmall,
+                  ),
           ),
-        ),
+          PanCard(
+            padding: EdgeInsets.zero,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(Pan.radio),
+              child: map,
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Wrap(
           spacing: 12,
