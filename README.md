@@ -165,6 +165,21 @@ Para vender en un puesto: el dueño abre el mercadito con cuántas piezas lleva 
   suma a lo vendido del mes. No se mezcla con Pedidos, Ruta ni Demanda.
 - Código: `lib/logic/market.dart` (cuentas, lo que queda, cambio) y `lib/ui/market/`.
 
+## Ventas (números del negocio)
+
+Panel → **Demanda** → tarjeta "Ventas de esta semana" (arriba) → pantalla **Ventas**.
+
+- Semana (lunes a domingo), mes o año, con flechas para ir atrás. Compara contra el periodo
+  anterior; si el de hoy va a la mitad, contra los mismos días ("a estas alturas").
+- Cuenta como vendido lo **entregado** (igual que el Historial) más el mercadito (café incluido) y
+  los pedidos anotados a mano. Lo que falta entregar sale aparte como "por entregar".
+- Tarjetas: lo vendido, "Lo que dicen tus números" (frases con lo importante), gráfica por día/mes
+  (a domicilio y mercadito), cobro (cobrado, por cobrar, efectivo, transferencia, envíos), qué pan
+  sale más (con sabores), días y horarios más fuertes, mejores clientes (nuevos y sin app) y cuánto
+  se vendió de lo que llevaste al mercadito.
+- Lee `orders`, `marketSales` y `markets` completos (solo el dueño); no usa funciones ni reglas nuevas.
+- Código: `lib/logic/sales.dart` (las cuentas) y `lib/ui/owner/sales_page.dart`.
+
 ## Costo de envío
 
 `lib/logic/shipping.dart`: km de ida × precio por km ($2.80, gasolina del Aveo) × porcentaje

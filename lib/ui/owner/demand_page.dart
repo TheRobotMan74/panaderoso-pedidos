@@ -13,11 +13,14 @@ import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'sales_page.dart' show SalesTeaser;
 
 /// Cuántos pedidos y piezas hay por día y por horario, para planear las charolas.
 /// Cada día se pliega tocando su encabezado (se recuerda en el celular); los
 /// días sin pedidos empiezan plegados. Los días ya repartidos no salen aquí:
 /// van al Historial, igual que en Pedidos (ver logic/archive.dart).
+/// Arriba va la tarjetita de Ventas (lo vendido esta semana), que abre la
+/// pantalla de Ventas con las gráficas (ver sales_page.dart).
 class DemandPage extends StatelessWidget {
   const DemandPage({super.key});
 
@@ -46,9 +49,16 @@ class DemandPage extends StatelessWidget {
               .toList()
             ..sort((a, b) => compareDayIds(a, b, byId));
           if (dates.isEmpty) {
-            return const EmptyState(
-              title: 'Sin días próximos',
-              message: 'Abre días de entrega en la pestaña "Días" para empezar a recibir pedidos.',
+            return const Column(
+              children: [
+                Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 0), child: SalesTeaser()),
+                Expanded(
+                  child: EmptyState(
+                    title: 'Sin días próximos',
+                    message: 'Abre días de entrega en la pestaña "Días" para empezar a recibir pedidos.',
+                  ),
+                ),
+              ],
             );
           }
           return ValueListenableBuilder<int>(
@@ -56,9 +66,11 @@ class DemandPage extends StatelessWidget {
             builder: (context, _, _) => ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
             children: [
+              // Cómo van las ventas (al tocarla se abre la pantalla de Ventas).
+              const FadeSlideIn(index: 0, child: SalesTeaser()),
               for (final (i, date) in dates.indexed)
                 FadeSlideIn(
-                  index: i,
+                  index: i + 1,
                   child: _DayCard(
                     title: dayTitle(date, days),
                     demand: demandForDay(
