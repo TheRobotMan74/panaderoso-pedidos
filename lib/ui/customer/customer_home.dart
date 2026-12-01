@@ -9,6 +9,7 @@ import '../../logic/stock.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
 import '../../web/web_app_banner.dart';
+import '../credit_widgets.dart';
 import '../feedback_widgets.dart';
 import '../format.dart';
 import '../product_image.dart';
@@ -650,6 +651,7 @@ class _Welcome extends StatelessWidget {
           AskedDayReady(user: user, products: products, onOrder: onOrderAsked),
           ReviewPrompt(user: user),
           LoyaltyCardView(uid: user.uid),
+          CreditBanner(uid: user.uid),
           const _NextDayStock(),
           const _PickupDays(),
           _NoDaysCard(user: user),

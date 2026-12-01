@@ -1130,6 +1130,8 @@ class _MoneyCard extends StatelessWidget {
           const Divider(height: 18),
           _Line(emoji: '💵', label: 'Efectivo', value: money(s.cash)),
           _Line(emoji: '🏦', label: 'Transferencia', value: money(s.transfer)),
+          // Dinero que ya tenías de antes (por ejemplo, una transferencia doble).
+          if (s.credit > 0) _Line(emoji: '💰', label: 'Con saldo a favor', value: money(s.credit)),
           if (s.shipping > 0) _Line(emoji: '🛵', label: 'Envíos (ya incluidos)', value: money(s.shipping)),
           if (s.unpaidCount > 0 || s.unmarked > 0)
             Align(

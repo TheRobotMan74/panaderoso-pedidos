@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'logic/flavors.dart';
 import 'logic/promos.dart';
 import 'logic/shipping.dart';
@@ -450,6 +452,13 @@ class BakeryOrder {
   /// llegan avisos y no suma a la tarjeta de lealtad. Ver logic/manual_orders.dart.
   final bool manual;
 
+  /// Lo que se pagó con saldo a favor (lo pone el servidor al pedir). El cliente
+  /// paga [toPay] = [total] - esto. Ver logic/credit.dart.
+  final double creditUsed;
+
+  /// Lo que se le regresó a su saldo al cancelarse (o 0).
+  final double creditReturned;
+
   const BakeryOrder({
     required this.id,
     required this.customerId,
@@ -479,6 +488,8 @@ class BakeryOrder {
     this.pickupName,
     this.arrivalNotified = false,
     this.manual = false,
+    this.creditUsed = 0,
+    this.creditReturned = 0,
   });
 
   bool get isPickup => pickupName != null && pickupName!.isNotEmpty;
@@ -501,7 +512,14 @@ class BakeryOrder {
       .where((i) => i.isGift && (kind == null || i.gift == kind))
       .fold(0, (s, i) => s + i.qty);
   double get subtotal => items.fold(0.0, (s, i) => s + i.total);
+  /// Lo que vale el pedido (pan + envío), con lo pagado con saldo a favor.
   double get total => subtotal + shippingFee;
+
+  /// Lo que el cliente paga (o pagó): el total menos su saldo a favor.
+  double get toPay => math.max(0, total - creditUsed);
+
+  /// Su saldo a favor cubrió todo: no hay nada que cobrar.
+  bool get paidWithCredit => creditUsed > 0 && toPay < 0.01;
 
   factory BakeryOrder.fromMap(String id, Map<String, dynamic> m) => BakeryOrder(
         id: id,
@@ -536,6 +554,8 @@ class BakeryOrder {
         pickupName: m['puntoEntrega'] as String?,
         arrivalNotified: m['llegadaAvisada'] as bool? ?? false,
         manual: m['manual'] as bool? ?? false,
+        creditUsed: (m['saldoUsado'] as num?)?.toDouble() ?? 0,
+        creditReturned: (m['saldoDevuelto'] as num?)?.toDouble() ?? 0,
       );
 
   /// Datos que escribe el cliente al crear el pedido.

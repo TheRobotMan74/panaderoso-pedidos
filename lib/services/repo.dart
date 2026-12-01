@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../logic/credit.dart';
 import '../logic/market.dart' show marketExtrasFrom;
 import '../models.dart';
 
@@ -15,7 +16,8 @@ import '../models.dart';
 /// reviews (una por pedido), suggestions (ideas de pan nuevo), dayRequests
 /// (días y horas que sugieren los clientes), markets y marketSales (mercadito;
 /// lo que solo se vende ahí, como el café, en config/mercadito),
-/// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro).
+/// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
+/// saldos (saldo a favor de cada cliente; solo lo escribe el servidor).
 class Repo {
   Repo._();
   static final instance = Repo._();
@@ -105,6 +107,36 @@ class Repo {
         for (final d in s.docs)
           if (!const ['dueno', 'caja'].contains(d.data()['role'])) AppUser.fromMap(d.id, d.data()),
       ]);
+
+  // ---------- Saldo a favor ----------
+
+  /// El saldo a favor de un cliente (0 si nunca ha tenido).
+  Stream<CustomerCredit> credit(String uid) =>
+      _db.collection('saldos').doc(uid).snapshots().map((s) => CustomerCredit.fromMap(uid, s.data()));
+
+  /// El saldo de todos los clientes que han tenido alguno. Solo el dueño.
+  Stream<Map<String, CustomerCredit>> allCredits() => _db.collection('saldos').snapshots().map((s) => {
+        for (final d in s.docs) d.id: CustomerCredit.fromMap(d.id, d.data()),
+      });
+
+  /// El dueño pone (positivo) o quita (negativo) saldo a favor. Lo hace el servidor
+  /// (función ajustarSaldo), que anota quién, cuándo y por qué, y le avisa al
+  /// cliente si se le puso. Regresa cómo quedó el saldo.
+  Future<double> adjustCredit(String uid, double change, String note) async {
+    try {
+      final r = await FirebaseFunctions.instance.httpsCallable('ajustarSaldo').call<Object?>({
+        'uid': uid,
+        'cambio': change,
+        'nota': note,
+      });
+      return ((r.data as Map?)?['saldo'] as num?)?.toDouble() ?? 0;
+    } on FirebaseFunctionsException catch (e) {
+      if (e.code == 'not-found') {
+        throw const RejectedByServer('Falta publicar las funciones nuevas en el servidor (firebase deploy).');
+      }
+      throw RejectedByServer(e.message ?? 'No se pudo cambiar el saldo.');
+    }
+  }
 
   /// Manda el correo para cambiar la contraseña. Primero intenta el correo bonito
   /// de Panaderoso (sale del Gmail de la panadería, función "mandarRecuperacion").
@@ -317,13 +349,17 @@ class Repo {
   /// paso, así dos personas pidiendo al mismo tiempo no pueden pasarse del cupo.
   /// Si ya no alcanza, lanza [RejectedByServer] con el motivo para el cliente.
   /// Regresa cuántos panes gratis le puso el servidor al pedido.
-  Future<int> createOrder(BakeryOrder o) async {
+  /// [creditShown] es el saldo a favor que se le descontó en la pantalla (null si
+  /// todavía no se sabía su saldo: entonces no se descuenta y se queda para después).
+  Future<int> createOrder(BakeryOrder o, {double? creditShown}) async {
     try {
       final r = await FirebaseFunctions.instance.httpsCallable('hacerPedido').call<Object?>({
         ...o.toNewOrderMap(),
         // El envío que vio el cliente: si el servidor calcula otro, no se hace el
         // pedido y se lanza [ShippingChanged] para enseñarle el nuevo.
         'envioMostrado': o.shippingFee,
+        // Igual con el saldo a favor: si cambió, no se hace el pedido.
+        'saldoMostrado': ?creditShown,
       });
       final regalos = (r.data as Map?)?['regalos'];
       if (regalos is! Map) return 0;
@@ -331,6 +367,7 @@ class Repo {
     } on FirebaseFunctionsException catch (e) {
       final envio = e.details is Map ? (e.details as Map)['envio'] : null;
       if (e.code == 'aborted' && envio is num) throw ShippingChanged(envio.toInt());
+      if (e.code == 'aborted') throw RejectedByServer(e.message ?? 'Algo cambió. Revisa tu total.');
       if (const ['resource-exhausted', 'failed-precondition', 'invalid-argument'].contains(e.code)) {
         throw RejectedByServer(e.message ?? 'Ya no hay cupo para ese día.');
       }

@@ -10,7 +10,7 @@ const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDelet
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { setGlobalOptions, logger } = require('firebase-functions/v2');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { getStorage } = require('firebase-admin/storage');
 
@@ -51,7 +51,8 @@ exports.avisoPedidoNuevo = onDocumentCreated('orders/{id}', async (event) => {
     notification: {
       title: `Pedido nuevo de ${o.customerName}`,
       body: `${piezas} piezas para el ${String(o.deliveryDate).slice(0, 10)} a las ${o.slot}`
-        + `${o.puntoEntrega ? ` (${o.puntoEntrega})` : ''} · ${o.paymentMethod}`,
+        + `${o.puntoEntrega ? ` (${o.puntoEntrega})` : ''} · ${o.paymentMethod}`
+        + (o.saldoUsado > 0 ? ` · usó ${pesos(o.saldoUsado)} de saldo a favor` : ''),
     },
     android: { priority: 'high', notification: { sound: 'default' } },
   });
@@ -509,6 +510,93 @@ const DIA_RE = /^\d{4}-\d{2}-\d{2}(-\d{1,2})?$/;
 const texto = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const numeroONull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+// ---------------------------------------------------------------------------
+// Saldo a favor
+// ---------------------------------------------------------------------------
+// Dinero del cliente que ya tiene la panadería (por ejemplo, transfirió dos veces).
+// Lo pone el dueño en Clientes (función ajustarSaldo) y se descuenta solo en el
+// siguiente pedido (hacerPedido); si sobra, se queda para después. Un doc por
+// cliente en saldos/{uid}: { monto, movimientos: [...], actualizado }. Cada
+// movimiento: { tipo: 'agregado' | 'quitado' | 'usado' | 'devuelto', monto (con
+// signo), saldo (cómo quedó), nota, orderId, dia, fecha }. Solo lo escribe el
+// servidor; el cliente ve el suyo y el dueño todos. Igual que lib/logic/credit.dart.
+const SALDO_MAX = 20000;
+const MAX_MOVIMIENTOS = 200;
+const centavos = (x) => Math.round((Number(x) || 0) * 100) / 100;
+
+function saldoDe(doc) {
+  const m = doc && doc.exists ? Number(doc.get('monto')) : 0;
+  return Number.isFinite(m) && m > 0 ? centavos(m) : 0;
+}
+
+// Lo que se usa del saldo en un pedido: todo lo que alcance, sin pasarse del total.
+const saldoAUsar = (saldo, total) => centavos(Math.max(0, Math.min(saldo, total)));
+
+// El doc del saldo con un movimiento más (y el monto nuevo).
+function saldoConMovimiento(doc, monto, mov) {
+  const lista = doc && doc.exists && Array.isArray(doc.get('movimientos')) ? doc.get('movimientos') : [];
+  const limpio = Object.fromEntries(Object.entries(mov).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+  return {
+    monto: centavos(monto),
+    movimientos: [...lista, { ...limpio, monto: centavos(mov.monto), saldo: centavos(monto), fecha: Timestamp.now() }]
+      .slice(-MAX_MOVIMIENTOS),
+    actualizado: FieldValue.serverTimestamp(),
+  };
+}
+
+// Cuánto saldo de este pedido falta por devolver: lo que se usó (según los
+// movimientos que anotó el servidor, no lo que diga el pedido) menos lo ya devuelto.
+function saldoPorDevolver(doc, orderId) {
+  const lista = doc && doc.exists && Array.isArray(doc.get('movimientos')) ? doc.get('movimientos') : [];
+  let n = 0;
+  for (const m of lista) {
+    if (m.orderId !== orderId) continue;
+    if (m.tipo === 'usado' || m.tipo === 'devuelto') n -= Number(m.monto) || 0;
+  }
+  return centavos(Math.max(0, n));
+}
+
+// El dueño pone, ajusta o quita saldo a favor de un cliente.
+// { uid, cambio (pesos; positivo agrega, negativo quita), nota } → { saldo }.
+exports.ajustarSaldo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('ajustarSaldo', req);
+  const yo = req.auth && req.auth.uid;
+  if (!(await esDueno(yo))) throw new HttpsError('permission-denied', 'Solo el dueño puede cambiar el saldo.');
+  const d = req.data || {};
+  const uid = d.uid;
+  if (typeof uid !== 'string' || !uid || uid.includes('/')) {
+    throw new HttpsError('invalid-argument', 'Falta el cliente.');
+  }
+  const cambio = centavos(d.cambio);
+  if (typeof d.cambio !== 'number' || !Number.isFinite(d.cambio) || cambio === 0 || Math.abs(cambio) > SALDO_MAX) {
+    throw new HttpsError('invalid-argument', 'Escribe una cantidad válida.');
+  }
+  const nota = texto(d.nota, 120);
+  const db = getFirestore();
+  const user = await db.collection('users').doc(uid).get();
+  if (!user.exists) throw new HttpsError('failed-precondition', 'No encontramos a ese cliente (¿borró su cuenta?).');
+  const ref = db.collection('saldos').doc(uid);
+  const res = await db.runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    const antes = saldoDe(doc);
+    const despues = centavos(Math.min(SALDO_MAX, Math.max(0, antes + cambio)));
+    const real = centavos(despues - antes);
+    if (real === 0) return { saldo: antes, real };
+    tx.set(ref, saldoConMovimiento(doc, despues, { tipo: real > 0 ? 'agregado' : 'quitado', monto: real, nota }));
+    return { saldo: despues, real };
+  });
+  // Si le pusiste saldo, le llega un aviso (si quitas, no).
+  if (res.real > 0) {
+    await avisarCliente(uid, `💰 Tienes ${pesos(res.saldo)} a favor`,
+      `${nota ? `${nota}. ` : ''}Se descuenta solo en tu siguiente pedido 🐻`, { tag: 'saldo' })
+      .catch((e) => logger.warn('aviso de saldo', e));
+  }
+  return { saldo: res.saldo };
+});
+
+// "$50" o "$12.50".
+const pesos = (x) => `$${Number.isInteger(centavos(x)) ? centavos(x) : centavos(x).toFixed(2)}`;
+
 // El cliente hace su pedido. Todo pasa dentro de una transacción: si dos personas
 // piden los últimos panes al mismo tiempo, solo una se los lleva.
 exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
@@ -570,6 +658,14 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     ? await domicilioYaRegalado(db, uid, lat, lng, direccion) : false;
   const promoRef = db.collection('promoClientes').doc(uid);
   const regalados = { lealtad: 0, bienvenida: 0 };
+  // Saldo a favor que vio el cliente en su pantalla (lo que se le descuenta).
+  // Las versiones viejas de la app no lo mandan: a ellas no se les descuenta y el
+  // saldo se queda para cuando pidan con la app al día (así no pagan algo distinto
+  // a lo que vieron).
+  const saldoMostrado = typeof d.saldoMostrado === 'number' && Number.isFinite(d.saldoMostrado)
+    ? centavos(d.saldoMostrado) : null;
+  const saldoRef = db.collection('saldos').doc(uid);
+  let saldoUsado = 0;
 
   await db.runTransaction(async (tx) => {
     const day = await tx.get(dayRef);
@@ -592,6 +688,7 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     // al mismo tiempo vayan en fila (y no se lleven dos veces el mismo pan gratis).
     const promo = await tx.get(promoRef);
     const misPedidos = await tx.get(db.collection('orders').where('customerId', '==', uid));
+    const saldoDoc = saldoMostrado === null ? null : await tx.get(saldoRef);
 
     // Nombre y precio salen del catálogo, no del celular.
     const items = [];
@@ -646,6 +743,18 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
         `El envío ahora es de $${shippingFee}, no de $${visto}. Revisa tu total.`,
         { envio: shippingFee });
     }
+
+    // ----- Saldo a favor -----
+    // Se descuenta todo lo que alcance; si sobra, se queda para el siguiente pedido.
+    const saldoAntes = saldoDoc ? saldoDe(saldoDoc) : 0;
+    saldoUsado = saldoMostrado === null ? 0 : saldoAUsar(saldoAntes, subtotal + shippingFee);
+    if (saldoMostrado !== null && Math.abs(saldoUsado - saldoMostrado) > 0.009) {
+      // Cambió mientras pedía (por ejemplo, el dueño se lo acababa de poner o quitar).
+      throw new HttpsError('aborted', 'Tu saldo a favor cambió. Revisa tu total y vuelve a intentar.',
+        { saldo: saldoUsado });
+    }
+    // El saldo cubre todo: no hay nada que cobrar ni captura que subir.
+    const pagadoConSaldo = saldoUsado > 0 && saldoUsado >= centavos(subtotal + shippingFee);
 
     // ----- Pan gratis -----
     if (regalo) {
@@ -706,6 +815,10 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
       } : {}),
     }, { merge: true });
 
+    if (saldoUsado > 0) {
+      tx.set(saldoRef, saldoConMovimiento(saldoDoc, saldoAntes - saldoUsado,
+        { tipo: 'usado', monto: -saldoUsado, orderId: orderRef.id, dia: date }));
+    }
     tx.set(stockRef, { used, updatedAt: FieldValue.serverTimestamp() });
     tx.create(orderRef, {
       customerId: uid,
@@ -720,13 +833,16 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
       subtotal,
       shippingFee,
       total: subtotal + shippingFee,
+      // Lo que se pagó con saldo a favor (el cliente paga total - saldoUsado).
+      ...(saldoUsado > 0 ? { saldoUsado } : {}),
+      ...(pagadoConSaldo ? { pagadoConSaldo: true } : {}),
       deliveryDate: date,
       slot: d.slot,
       slotMinutes: Number(day.get('slotMinutes')) || 60,
       paymentMethod: d.paymentMethod,
-      paymentProofPath: proof,
-      paymentVerified: false,
-      cashCollected: false,
+      paymentProofPath: pagadoConSaldo ? null : proof,
+      paymentVerified: pagadoConSaldo,
+      cashCollected: pagadoConSaldo,
       status: 'recibido',
       notes: texto(d.notes, 500),
       lat: punto ? punto.lat : lat,
@@ -736,7 +852,7 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     });
   });
 
-  return { id: orderRef.id, regalos: regalados };
+  return { id: orderRef.id, regalos: regalados, saldoUsado };
 });
 
 // Si se cancela el pedido que traía el pan de bienvenida, el cliente lo puede
@@ -753,6 +869,33 @@ exports.liberarBienvenida = onDocumentUpdated('orders/{id}', async (event) => {
       tx.update(ref, { 'bienvenida.activa': false });
     }
   });
+});
+
+// Si se cancela un pedido que usó saldo a favor, el saldo regresa al cliente
+// (también si se borra sin haberse entregado, ver limpiarPedidoBorrado).
+// Lo que se devuelve sale de los movimientos del saldo, no de lo que diga el
+// pedido: así no se devuelve dos veces ni más de lo que de verdad se usó.
+async function devolverSaldo(orderId, uid, dia, nota) {
+  if (typeof uid !== 'string' || !uid || uid.includes('/')) return 0;
+  const db = getFirestore();
+  const ref = db.collection('saldos').doc(uid);
+  return db.runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    const n = saldoPorDevolver(doc, orderId);
+    if (n <= 0) return 0;
+    tx.set(ref, saldoConMovimiento(doc, saldoDe(doc) + n, { tipo: 'devuelto', monto: n, orderId, dia, nota }));
+    return n;
+  });
+}
+
+exports.devolverSaldoCancelado = onDocumentUpdated('orders/{id}', async (event) => {
+  const antes = event.data.before.data();
+  const despues = event.data.after.data();
+  if (antes.status === 'cancelado' || despues.status !== 'cancelado' || !(despues.saldoUsado > 0)) return;
+  const n = await devolverSaldo(event.params.id, despues.customerId, despues.deliveryDate, 'Pedido cancelado');
+  if (n > 0) {
+    await event.data.after.ref.update({ saldoDevuelto: n }).catch((e) => logger.warn('marcar saldo devuelto', e));
+  }
 });
 
 // El cliente cambia a qué dirección se entrega un pedido que todavía no sale
@@ -810,6 +953,10 @@ exports.cambiarDireccion = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (
         'Este pedido trae pan de bienvenida y esa dirección ya lo recibió. Elige otra o escríbenos.');
     }
     const promo = traeBienvenida ? await tx.get(promoRef) : null;
+    // Si el pedido usó saldo a favor, se vuelve a acomodar con el envío nuevo.
+    const conSaldo = Number(o.saldoUsado) > 0;
+    const saldoRef = db.collection('saldos').doc(uid);
+    const saldoDoc = conSaldo ? await tx.get(saldoRef) : null;
 
     const pagadas = typeof o.lealtadPiezas === 'number' ? o.lealtadPiezas
       : items.filter((it) => !it.regalo).reduce((s, it) => s + (Number(it.qty) || 0), 0);
@@ -825,7 +972,33 @@ exports.cambiarDireccion = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (
         'bienvenida.otras': FieldValue.arrayUnion({ direccion: direccionLimpia(direccion), lat, lng }),
       });
     }
+    // Saldo a favor: si el envío bajó y sobra saldo, regresa; si subió, se usa más
+    // (lo que alcance). Si ya no lo cubre todo, el pedido vuelve a quedar por cobrar.
+    const cambiosSaldo = {};
+    if (conSaldo) {
+      const disponible = saldoDe(saldoDoc);
+      const usadoAntes = saldoPorDevolver(saldoDoc, orderRef.id);
+      const usadoNuevo = saldoAUsar(disponible + usadoAntes, subtotal + fee);
+      const extra = centavos(usadoNuevo - usadoAntes);
+      if (extra !== 0) {
+        tx.set(saldoRef, saldoConMovimiento(saldoDoc, disponible - extra, {
+          tipo: extra > 0 ? 'usado' : 'devuelto',
+          monto: -extra,
+          orderId: orderRef.id,
+          dia: o.deliveryDate,
+          nota: 'Cambió la dirección',
+        }));
+      }
+      const cubre = usadoNuevo > 0 && usadoNuevo >= centavos(subtotal + fee);
+      cambiosSaldo.saldoUsado = usadoNuevo;
+      if (o.pagadoConSaldo === true && !cubre) {
+        Object.assign(cambiosSaldo, { pagadoConSaldo: false, paymentVerified: false, cashCollected: false });
+      } else if (o.pagadoConSaldo !== true && cubre) {
+        Object.assign(cambiosSaldo, { pagadoConSaldo: true, paymentVerified: true, cashCollected: true });
+      }
+    }
     tx.update(orderRef, {
+      ...cambiosSaldo,
       address: direccion,
       addressNotes: texto(d.addressNotes, 300),
       lat,
@@ -908,9 +1081,16 @@ exports.recontarCupoPorProducto = onDocumentWritten('products/{id}', async (even
   for (const dia of dias.docs) await recontarDia(dia.id);
 });
 
-// Al borrar un pedido, también se borra la captura de la transferencia.
+// Al borrar un pedido, también se borra la captura de la transferencia. Y si usó
+// saldo a favor y no se entregó, el saldo regresa al cliente.
 exports.limpiarPedidoBorrado = onDocumentDeleted('orders/{id}', async (event) => {
-  const path = event.data && event.data.get('paymentProofPath');
+  const o = event.data && event.data.data();
+  if (!o) return;
+  if (o.saldoUsado > 0 && o.status !== 'entregado') {
+    await devolverSaldo(event.params.id, o.customerId, o.deliveryDate, 'Pedido borrado')
+      .catch((e) => logger.warn('devolver saldo de pedido borrado', e));
+  }
+  const path = o.paymentProofPath;
   if (typeof path !== 'string' || !path.startsWith('payment-proofs/')) return;
   await getStorage().bucket().file(path).delete({ ignoreNotFound: true });
 });
@@ -1267,7 +1447,7 @@ exports.avisoMensajeChat = onDocumentCreated('chats/{uid}/messages/{id}', async 
 // ---------------------------------------------------------------------------
 // Borrar la cuenta (lo pide Google Play: el cliente la puede borrar desde la app).
 // Se borra: la cuenta (correo y contraseña), sus datos (nombre, teléfono, direcciones,
-// avisos), sus reseñas, sus ideas de pan, los días que sugirió, su chat con el dueño
+// avisos, saldo a favor), sus reseñas, sus ideas de pan, los días que sugirió, su chat con el dueño
 // y sus fotos (reseñas y capturas de pago).
 // Se queda, sin nombre ni teléfono ni dirección: lo vendido en sus pedidos pasados
 // (panes, montos y fecha) para las cuentas de la panadería, y la marca de "ya recibió
@@ -1309,6 +1489,7 @@ exports.borrarCuenta = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req)
     docs.forEach((d) => escritor.delete(d.ref));
   }
   escritor.delete(db.collection('users').doc(uid));
+  escritor.delete(db.collection('saldos').doc(uid));
   await escritor.close();
 
   // Su chat con el dueño (la conversación y todos sus mensajes).

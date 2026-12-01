@@ -65,6 +65,10 @@ class SalesSummary {
   final double transfer;
   final double shipping;
 
+  /// Lo que se pagó con saldo a favor (dinero que el cliente ya había dado antes,
+  /// por ejemplo una transferencia doble). Efectivo + transferencia + esto = lo vendido.
+  final double credit;
+
   /// Entregado pero sin marcar como cobrado (efectivo) o verificado (transferencia).
   final double unpaid;
   final int unpaidCount;
@@ -81,6 +85,7 @@ class SalesSummary {
     this.cash = 0,
     this.transfer = 0,
     this.shipping = 0,
+    this.credit = 0,
     this.unpaid = 0,
     this.unpaidCount = 0,
     this.notDelivered = 0,
@@ -89,7 +94,7 @@ class SalesSummary {
   factory SalesSummary.of(Iterable<BakeryOrder> orders) {
     final dates = <String>{};
     var delivered = 0, pieces = 0, gifts = 0, unpaidCount = 0, notDelivered = 0;
-    double sold = 0, cash = 0, transfer = 0, shipping = 0, unpaid = 0;
+    double sold = 0, cash = 0, transfer = 0, shipping = 0, credit = 0, unpaid = 0;
     for (final o in orders) {
       if (o.status == OrderStatus.cancelado) continue;
       if (o.status != OrderStatus.entregado) {
@@ -102,14 +107,15 @@ class SalesSummary {
       gifts += o.giftCount();
       sold += o.total;
       shipping += o.shippingFee;
+      credit += o.creditUsed;
       final isCash = o.paymentMethod == PaymentMethod.efectivo;
       if (isCash) {
-        cash += o.total;
+        cash += o.toPay;
       } else {
-        transfer += o.total;
+        transfer += o.toPay;
       }
-      if (!(isCash ? o.cashCollected : o.paymentVerified)) {
-        unpaid += o.total;
+      if (o.toPay > 0 && !(isCash ? o.cashCollected : o.paymentVerified)) {
+        unpaid += o.toPay;
         unpaidCount++;
       }
     }
@@ -122,6 +128,7 @@ class SalesSummary {
       cash: cash,
       transfer: transfer,
       shipping: shipping,
+      credit: credit,
       unpaid: unpaid,
       unpaidCount: unpaidCount,
       notDelivered: notDelivered,
