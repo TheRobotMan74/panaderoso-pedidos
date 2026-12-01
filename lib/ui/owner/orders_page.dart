@@ -20,11 +20,13 @@ import '../widgets.dart';
 import 'day_route_map.dart';
 import 'history_page.dart';
 import 'route_editor_page.dart';
+import 'route_map_card.dart';
 
 /// Pedidos en vivo, agrupados por día y horario.
 /// Cada día va en orden de ruta: la que acomodaste a mano, o si no, la más corta
-/// respetando horarios. Al final está el mapa del día con las casas numeradas
-/// y el botón para cambiar el orden.
+/// respetando horarios. Hasta arriba está el mapa de la ruta, plegable, con las
+/// casas numeradas, una fila de días para ver cualquiera y el botón para
+/// cambiar el orden (ver route_map_card.dart).
 /// Hasta abajo: los cancelados (plegados) y el botón del Historial, donde se
 /// archivan los días ya repartidos (ver logic/archive.dart) con lo vendido.
 /// Con "Seleccionar varios" se pueden borrar muchos de un jalón (por ejemplo, los de prueba).
@@ -45,6 +47,9 @@ class _OrdersPageState extends State<OrdersPage> {
   bool _deleting = false;
 
   bool get _selecting => _selected != null;
+
+  /// El reparto que se ve en el mapa. Null = el más próximo.
+  String? _mapDay;
 
   /// Días de entrega (para el orden de ruta que se haya guardado a mano).
   late final Stream<List<DeliveryDay>> _days =
@@ -163,7 +168,6 @@ class _OrdersPageState extends State<OrdersPage> {
       .push(MaterialPageRoute<void>(builder: (_) => const HistoryPage()));
 
   Widget _orders(BuildContext context, AppConfig cfg, Map<String, DeliveryDay> days, {required bool daysLoaded}) {
-    final base = basePoint(cfg);
     final now = DateTime.now();
     final today = dateKey(now);
     // También trae los de la última semana, para el botón del Historial.
@@ -212,6 +216,12 @@ class _OrdersPageState extends State<OrdersPage> {
         final selected = _selected ?? const <String>{};
         final picked = all.where((o) => selected.contains(o.id)).length;
 
+        // La ruta de cada reparto, del más próximo al más lejano (para el mapa).
+        final routes = <String, List<BakeryOrder>>{};
+        for (final o in orders) {
+          (routes[o.deliveryDate] ??= []).add(o);
+        }
+
         final children = <Widget>[
           _SelectHeader(
             selecting: _selecting,
@@ -219,6 +229,19 @@ class _OrdersPageState extends State<OrdersPage> {
             onStart: () => setState(() => _selected = {}),
             onAll: () => setState(() => _selected = picked == all.length ? {} : all.map((o) => o.id).toSet()),
           ),
+          // Mientras se selecciona para borrar, el mapa se quita (queda su lugar
+          // vacío para que la lista no brinque).
+          if (routes.isEmpty || _selecting)
+            const SizedBox.shrink()
+          else
+            RouteMapCard(
+              routes: routes,
+              selected: _mapDay ?? routes.keys.first,
+              onSelect: (id) => setState(() => _mapDay = id),
+              days: days,
+              cfg: cfg,
+              onEdit: (id, route, manual) => _editRoute(id, route, cfg, manual),
+            ),
         ];
         String? lastDate;
         String? lastSlot;
@@ -331,22 +354,6 @@ class _OrdersPageState extends State<OrdersPage> {
           children.add(const Padding(
             padding: EdgeInsets.fromLTRB(8, 24, 8, 0),
             child: Text('No hay pedidos pendientes.', textAlign: TextAlign.center),
-          ));
-        } else if (!_selecting) {
-          // Mapa del día más próximo (hoy, o el siguiente día con pedidos).
-          final mapDate = orders.first.deliveryDate;
-          final stops = orders.where((o) => o.deliveryDate == mapDate).toList();
-          final manual = days[mapDate]?.routeOrder.isNotEmpty ?? false;
-          children.add(Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: DayRouteMap(
-              date: mapDate,
-              stops: stops,
-              base: base,
-              returnToBase: cfg.routeReturn,
-              manual: manual,
-              onEdit: () => _editRoute(mapDate, stops, cfg, manual),
-            ),
           ));
         }
         if (cancelled.isNotEmpty) {
