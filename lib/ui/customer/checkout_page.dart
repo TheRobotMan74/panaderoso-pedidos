@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../logic/cart.dart';
+import '../../logic/credit.dart';
 import '../../logic/geo.dart' show distanceLabel;
 import '../../logic/promos.dart';
 import '../../logic/schedule.dart';
@@ -64,8 +65,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
   /// Nombre del pan que se regala (para el festejo).
   String? _giftName;
 
+  /// Su saldo a favor (null mientras no se sabe). Se descuenta solo del total;
+  /// el servidor hace la misma cuenta.
+  double? _balance;
+
+  /// Lo que se descuenta de su saldo con este envío.
+  double _creditFor(int fee) => _balance == null ? 0 : creditToUse(_balance!, widget.cart.subtotal + fee);
+
+  /// Lo que paga con este envío (ya con su saldo a favor).
+  double _toPayFor(int fee) => widget.cart.subtotal + fee - _creditFor(fee);
+
   /// A dónde se entrega (de sus direcciones guardadas; empieza en la principal).
   late SavedAddress? _dest = widget.user.addresses.firstOrNull;
+
+  late final _creditStream = Repo.instance.credit(widget.user.uid);
 
   Future<void> _chooseAddress() async {
     final a = await pickAddress(context, uid: widget.user.uid, selectedId: _dest?.id);
@@ -84,7 +97,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     setState(() {
       _proof = bytes;
       _proofKey++;
-      _proofTotal = widget.cart.subtotal + _fee;
+      _proofTotal = _toPayFor(_fee);
     });
   }
 
@@ -92,7 +105,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
     setState(() => _busy = true);
     try {
       String? proofPath;
-      if (_payment == PaymentMethod.transferencia && _proof != null) {
+      // Si su saldo a favor cubre todo, no hay nada que pagar (ni captura que subir).
+      final covered = _creditFor(_fee) > 0 && _toPayFor(_fee) < 0.01;
+      if (_payment == PaymentMethod.transferencia && _proof != null && !covered) {
         proofPath = await Repo.instance.uploadPaymentProof(widget.user.uid, _proof!);
       }
       final u = widget.user;
@@ -120,7 +135,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       );
       int gifts;
       try {
-        gifts = await Repo.instance.createOrder(order(_fee));
+        gifts = await Repo.instance.createOrder(order(_fee), creditShown: _balance == null ? null : _creditFor(_fee));
       } on ShippingChanged catch (e) {
         // Por ejemplo, el dueño cambió el precio por km mientras pedía. Se le enseña
         // el envío nuevo y él decide: nunca se cobra algo que no vio.
@@ -130,7 +145,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
           if (mounted) setState(() => _busy = false);
           return;
         }
-        gifts = await Repo.instance.createOrder(order(e.fee));
+        gifts = await Repo.instance.createOrder(order(e.fee), creditShown: _balance == null ? null : _creditFor(e.fee));
       }
       if (!mounted) {
         widget.cart.clear();
@@ -141,7 +156,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         context,
         gift: gifts > 0 && _giftName != null ? '$gifts $_giftName' : null,
         // Pidió con transferencia sin captura: recordarle dónde subirla.
-        proofLater: _payment == PaymentMethod.transferencia && _proof == null,
+        proofLater: _payment == PaymentMethod.transferencia && _proof == null && !covered,
       );
       widget.cart.clear();
       if (!mounted) return;
@@ -171,7 +186,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
   (double, double)? _proofGap([int? fee]) {
     final at = _proofTotal;
     if (_payment != PaymentMethod.transferencia || _proof == null || at == null) return null;
-    final now = widget.cart.subtotal + (fee ?? _fee);
+    final now = _toPayFor(fee ?? _fee);
     return (now - at).abs() < 0.5 ? null : (at, now);
   }
 
@@ -186,7 +201,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   /// El servidor calculó otro envío: se lo enseñamos antes de hacer el pedido.
   Future<bool> _confirmNewFee(int fee) async {
-    final total = widget.cart.subtotal + fee;
+    final total = _toPayFor(fee);
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -242,10 +257,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
               stream: Repo.instance.dayStocks(fromDate: dateKey(DateTime.now())),
               builder: (context, stockSnap) => StreamBuilder<List<BakeryOrder>>(
                 stream: Repo.instance.myOrdersAll(widget.user.uid),
-                builder: (context, ordersSnap) {
+                builder: (context, ordersSnap) => StreamBuilder<CustomerCredit>(
+                  stream: _creditStream,
+                  builder: (context, creditSnap) {
                 if (!daysSnap.hasData || !cfgSnap.hasData) {
                   return const SkeletonList(count: 3);
                 }
+                // Sin internet o sin permiso todavía: no se descuenta nada (se queda para después).
+                _balance = creditSnap.hasData ? creditSnap.data!.balance : null;
                 final days = orderableDays(daysSnap.data!, DateTime.now());
                 final selected = days.where((d) => d.date == _date).firstOrNull;
                 return _body(
@@ -257,6 +276,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   myOrders: ordersSnap.data,
                 );
               },
+                ),
               ),
             ),
           ),
@@ -302,6 +322,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
     // después desde Mis pedidos.
     final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty && limit == null;
     final total = cart.subtotal + _fee;
+    // Saldo a favor: se descuenta todo lo que alcance; si sobra, se queda para después.
+    final credit = _creditFor(_fee);
+    final toPay = total - credit;
+    final covered = credit > 0 && toPay < 0.01;
+    final leftover = (_balance ?? 0) - credit;
 
     // Pan gratis que le va a tocar (el servidor lo vuelve a revisar y lo pone).
     final gift = giftProduct(cfg.promos, products);
@@ -463,15 +488,44 @@ class _CheckoutPageState extends State<CheckoutPage> {
                       ),
                     ),
                   ),
+                if (credit > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      children: [
+                        const Text('💰', style: TextStyle(fontSize: 16)),
+                        const SizedBox(width: 6),
+                        Text('Tu saldo a favor', style: theme.textTheme.bodyMedium),
+                        const Spacer(),
+                        Text('−${money(credit)}',
+                            style: theme.textTheme.bodyMedium!
+                                .copyWith(color: Pan.salvia, fontWeight: FontWeight.w800)),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Text('Total', style: theme.textTheme.titleLarge),
+                    Text(credit > 0 ? 'Total a pagar' : 'Total', style: theme.textTheme.titleLarge),
                     const Spacer(),
-                    Text(money(total),
+                    Text(money(toPay),
                         style: theme.textTheme.headlineSmall!.copyWith(color: Pan.caramelo)),
                   ],
                 ),
+                if (credit > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        [
+                          if (covered) 'Tu saldo a favor cubre todo tu pedido 🎉',
+                          if (leftover >= 0.01) 'Te quedan ${money(leftover)} a favor para tu siguiente pedido.',
+                        ].join(' '),
+                        style: theme.textTheme.bodySmall?.copyWith(color: Pan.salvia),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -630,6 +684,23 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
         // ----- Pago -----
         const SectionTitle('¿Cómo vas a pagar?'),
+        if (covered)
+          PanCard(
+            color: Pan.salviaClara,
+            child: Row(
+              children: [
+                const Text('💰', style: TextStyle(fontSize: 26)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'No tienes que pagar nada: tu saldo a favor cubre todo este pedido.',
+                    style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
         Row(
           children: [
             Expanded(
@@ -659,6 +730,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
               ? Padding(padding: const EdgeInsets.only(top: 10), child: _transferBox(cfg))
               : const SizedBox(width: double.infinity),
         ),
+        ],
         const SizedBox(height: 16),
         TextField(
           controller: _notes,
@@ -670,7 +742,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
         const SizedBox(height: 22),
         HoneyButton(
           icon: Icons.shopping_bag_rounded,
-          label: _busy ? 'Enviando…' : 'Hacer pedido · ${money(total)}',
+          label: _busy
+              ? 'Enviando…'
+              : covered
+                  ? 'Hacer pedido · lo paga tu saldo'
+                  : 'Hacer pedido · ${money(toPay)}',
           busy: _busy,
           onPressed: canPlace ? () => _place(day) : null,
         ),
@@ -750,7 +826,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
           if (cfg.clabe.isEmpty)
             const Text('Pide los datos de la cuenta por WhatsApp.')
           else ...[
-            Text('Transfiere ${money(widget.cart.subtotal + _fee)} a:', style: theme.textTheme.bodySmall),
+            Text('Transfiere ${money(_toPayFor(_fee))} a:', style: theme.textTheme.bodySmall),
             const SizedBox(height: 4),
             Text(cfg.accountHolder, style: theme.textTheme.titleMedium),
             Text(cfg.bankName, style: theme.textTheme.bodyMedium),

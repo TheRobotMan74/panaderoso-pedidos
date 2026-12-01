@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../logic/credit.dart';
 import '../../logic/customers.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
@@ -12,6 +13,7 @@ import '../customer/my_orders_page.dart' show whatsAppUrl;
 import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'credit_page.dart';
 import 'loyalty_customers_page.dart';
 import 'send_message_page.dart' show NotificationPreview, maxMessageLength, quickMessages;
 
@@ -71,10 +73,15 @@ class _Day extends _Filter {
   const _Day(this.date);
 }
 
+class _WithCredit extends _Filter {
+  const _WithCredit();
+}
+
 class _CustomersPageState extends State<CustomersPage> {
   final _search = TextEditingController();
   late final _users = Repo.instance.customers();
   late final _orders = Repo.instance.allOrders();
+  late final _credits = Repo.instance.allCredits();
   _Filter _filter = const _All();
   bool _selecting = false;
   final Set<String> _picked = {};
@@ -117,7 +124,9 @@ class _CustomersPageState extends State<CustomersPage> {
         stream: _users,
         builder: (context, uSnap) => StreamBuilder<List<BakeryOrder>>(
           stream: _orders,
-          builder: (context, oSnap) {
+          builder: (context, oSnap) => StreamBuilder<Map<String, CustomerCredit>>(
+          stream: _credits,
+          builder: (context, cSnap) {
             if (uSnap.hasError || oSnap.hasError) {
               return EmptyState(
                 title: 'No se pudieron cargar los clientes',
@@ -137,23 +146,37 @@ class _CustomersPageState extends State<CustomersPage> {
               for (final o in oSnap.data!)
                 if (o.isPickup) o.deliveryDate: o.pickupName!,
             };
-            return _body(context, all, pickupByDate);
+            // Saldo a favor de cada quien (vacío si todavía no carga).
+            final credits = {
+              for (final e in (cSnap.data ?? const <String, CustomerCredit>{}).entries)
+                if (e.value.hasBalance) e.key: e.value.balance,
+            };
+            return _body(context, all, pickupByDate, credits);
           },
+          ),
         ),
       ),
     );
   }
 
-  Widget _body(BuildContext context, List<CustomerSummary> all, Map<String, String> pickupByDate) {
+  Widget _body(
+    BuildContext context,
+    List<CustomerSummary> all,
+    Map<String, String> pickupByDate,
+    Map<String, double> credits,
+  ) {
     final theme = Theme.of(context);
     final now = DateTime.now();
     final days = pendingDays(all, dateKey(now));
     final noPush = all.where((c) => c.push == PushState.off).toList();
     final f = _filter;
     if (f is _Day && !days.any((d) => d.$1 == f.date)) _filter = const _All();
+    final withCredit = all.where((c) => credits.containsKey(c.uid)).toList();
+    if (f is _WithCredit && withCredit.isEmpty) _filter = const _All();
     final filtered = switch (_filter) {
       _All() => all,
       _NoPush() => noPush,
+      _WithCredit() => withCredit,
       _Day(:final date) => all.where((c) => c.pendingDates.contains(date)).toList(),
     };
     final list = filtered.where((c) => c.matches(_search.text)).toList();
@@ -189,6 +212,8 @@ class _CustomersPageState extends State<CustomersPage> {
                     _chip('Todos (${all.length})', _filter is _All, const _All()),
                     if (noPush.isNotEmpty)
                       _chip('🔕 Sin avisos (${noPush.length})', _filter is _NoPush, const _NoPush()),
+                    if (withCredit.isNotEmpty)
+                      _chip('💰 Con saldo (${withCredit.length})', _filter is _WithCredit, const _WithCredit()),
                     for (final (date, n) in days)
                       _chip(
                           pickupByDate[date] != null
@@ -231,10 +256,11 @@ class _CustomersPageState extends State<CustomersPage> {
               for (final c in list)
                 _CustomerTile(
                   c: c,
+                  credit: credits[c.uid] ?? 0,
                   now: now,
                   selecting: _selecting,
                   selected: _picked.contains(c.uid),
-                  onTap: _selecting ? () => _toggle(c.uid) : () => _showDetail(context, c),
+                  onTap: _selecting ? () => _toggle(c.uid) : () => _showDetail(context, c, credits[c.uid] ?? 0),
                   onLongPress: () => _toggle(c.uid),
                 ),
             ],
@@ -305,13 +331,14 @@ class _CustomersPageState extends State<CustomersPage> {
     }
   }
 
-  void _showDetail(BuildContext context, CustomerSummary c) {
+  void _showDetail(BuildContext context, CustomerSummary c, double credit) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => _CustomerDetail(
         c: c,
+        credit: credit,
         onMessage: () {
           Navigator.pop(ctx);
           _compose(context, [c]);
@@ -343,8 +370,25 @@ class _PushBadge extends StatelessWidget {
   }
 }
 
+/// "💰 $50 a favor".
+class _CreditBadge extends StatelessWidget {
+  final double amount;
+  const _CreditBadge(this.amount);
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: Pan.salviaClara, borderRadius: BorderRadius.circular(10)),
+        child: Text(
+          '💰 ${money(amount)} a favor',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Pan.salvia),
+        ),
+      );
+}
+
 class _CustomerTile extends StatelessWidget {
   final CustomerSummary c;
+  final double credit;
   final DateTime now;
   final bool selecting;
   final bool selected;
@@ -352,6 +396,7 @@ class _CustomerTile extends StatelessWidget {
   final VoidCallback onLongPress;
   const _CustomerTile({
     required this.c,
+    this.credit = 0,
     required this.now,
     required this.selecting,
     required this.selected,
@@ -409,6 +454,7 @@ class _CustomerTile extends StatelessWidget {
                     children: [
                       Text(stats, style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600)),
                       _PushBadge(c.push),
+                      if (credit > 0) _CreditBadge(credit),
                     ],
                   ),
                 ],
@@ -429,8 +475,16 @@ class _CustomerTile extends StatelessWidget {
 
 class _CustomerDetail extends StatelessWidget {
   final CustomerSummary c;
+  final double credit;
   final VoidCallback onMessage;
-  const _CustomerDetail({required this.c, required this.onMessage});
+  const _CustomerDetail({required this.c, this.credit = 0, required this.onMessage});
+
+  /// Cierra la hoja y abre la pantalla del saldo a favor.
+  void _openCredit(BuildContext context) {
+    final nav = Navigator.of(context);
+    nav.pop();
+    nav.push(MaterialPageRoute<void>(builder: (_) => CreditPage(uid: c.uid, name: c.displayName)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -493,6 +547,40 @@ class _CustomerDetail extends StatelessWidget {
                 ],
               ),
             ],
+            const SectionTitle('Saldo a favor'),
+            PanCard(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+              color: credit > 0 ? Pan.salviaClara : Pan.harina.withValues(alpha: 0.5),
+              onTap: () => _openCredit(context),
+              child: Row(
+                children: [
+                  const Text('💰', style: TextStyle(fontSize: 22)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          credit > 0 ? '${money(credit)} a favor' : 'Sin saldo a favor',
+                          style: theme.textTheme.titleMedium!.copyWith(color: credit > 0 ? Pan.salvia : null),
+                        ),
+                        Text(
+                          credit > 0
+                              ? 'Se le descuenta solo en su siguiente pedido'
+                              : 'Por ejemplo, si te transfirió dos veces',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => _openCredit(context),
+                    child: Text(credit > 0 ? 'Ver / cambiar' : 'Poner saldo'),
+                  ),
+                ],
+              ),
+            ),
             if (c.addresses.isNotEmpty) ...[
               SectionTitle(c.addresses.length == 1 ? 'Dirección' : 'Direcciones'),
               for (final a in c.addresses)

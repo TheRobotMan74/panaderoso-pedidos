@@ -264,6 +264,7 @@ class _SummaryCard extends StatelessWidget {
           ],
           _Line(icon: Icons.payments_rounded, label: 'Efectivo', value: money(s.cash + mk.cash)),
           _Line(icon: Icons.account_balance_rounded, label: 'Transferencia', value: money(s.transfer + mk.transfer)),
+          if (s.credit > 0) _Line(icon: Icons.savings_rounded, label: 'Con saldo a favor', value: money(s.credit)),
           if (s.shipping > 0) _Line(icon: Icons.delivery_dining_rounded, label: 'Envíos', value: money(s.shipping)),
           if (s.unpaidCount > 0)
             _Line(
@@ -497,6 +498,12 @@ class _MarketCard extends StatelessWidget {
 String payLabel(BakeryOrder o) {
   if (o.status == OrderStatus.cancelado) return 'Cancelado';
   if (o.status != OrderStatus.entregado) return 'Sin marcar como entregado';
+  if (o.paidWithCredit) return 'Pagado con saldo a favor';
+  final credit = o.creditUsed > 0 ? ' (+ ${money(o.creditUsed)} de saldo a favor)' : '';
+  return _payLabel(o) + credit;
+}
+
+String _payLabel(BakeryOrder o) {
   if (o.paymentMethod == PaymentMethod.efectivo) {
     return o.cashCollected ? 'Efectivo, cobrado' : 'Efectivo, sin marcar cobrado';
   }
@@ -553,7 +560,11 @@ class _OrderSheetState extends State<_OrderSheet> {
               ],
             ),
             const SizedBox(height: 4),
-            Text('${capitalize(dayLabel(o.deliveryDate))} · ${money(o.total)}', style: theme.textTheme.bodySmall),
+            Text(
+              '${capitalize(dayLabel(o.deliveryDate))} · ${money(o.total)}'
+              '${o.creditUsed > 0 && !o.paidWithCredit ? ' · por cobrar ${money(o.toPay)}' : ''}',
+              style: theme.textTheme.bodySmall,
+            ),
             const SizedBox(height: 2),
             Text(payLabel(o), style: theme.textTheme.bodyMedium),
             const SizedBox(height: 8),

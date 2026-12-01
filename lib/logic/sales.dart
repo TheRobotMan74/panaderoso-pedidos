@@ -218,6 +218,9 @@ class SalesStats {
   final double cash;
   final double transfer;
 
+  /// Pagado con saldo a favor (dinero que el cliente ya había dado antes).
+  final double credit;
+
   /// Entregado sin marcar como cobrado (efectivo) o verificado (transferencia).
   final double unpaid;
   final int unpaidCount;
@@ -263,6 +266,7 @@ class SalesStats {
     this.shipping = 0,
     this.cash = 0,
     this.transfer = 0,
+    this.credit = 0,
     this.unpaid = 0,
     this.unpaidCount = 0,
     this.upcoming = 0,
@@ -381,7 +385,7 @@ class SalesStats {
       if (prev == null || d.compareTo(prev) < 0) firstOrder[k] = d;
     }
 
-    double delivery = 0, shipping = 0, cash = 0, transfer = 0, unpaid = 0, upcoming = 0;
+    double delivery = 0, shipping = 0, cash = 0, transfer = 0, credit = 0, unpaid = 0, upcoming = 0;
     var nOrders = 0,
         pieces = 0,
         gifts = 0,
@@ -415,14 +419,15 @@ class SalesStats {
       final p = breadPieces(o.items);
       pieces += p;
       gifts += o.giftCount();
+      credit += o.creditUsed;
       final isCash = o.paymentMethod == PaymentMethod.efectivo;
       if (isCash) {
-        cash += o.total;
+        cash += o.toPay;
       } else {
-        transfer += o.total;
+        transfer += o.toPay;
       }
-      if (!(isCash ? o.cashCollected : o.paymentVerified)) {
-        unpaid += o.total;
+      if (o.toPay > 0 && !(isCash ? o.cashCollected : o.paymentVerified)) {
+        unpaid += o.toPay;
         unpaidCount++;
       }
       final b = bucketOf(date);
@@ -546,6 +551,7 @@ class SalesStats {
       shipping: shipping,
       cash: cash,
       transfer: transfer,
+      credit: credit,
       unpaid: unpaid,
       unpaidCount: unpaidCount,
       upcoming: upcoming,

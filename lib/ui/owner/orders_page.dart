@@ -713,8 +713,9 @@ class _OrderCard extends StatelessWidget {
                   const SizedBox(height: 10),
                   Row(
                     children: [
+                      // Lo que hay que cobrarle (ya sin lo que pagó con saldo a favor).
                       Text(
-                        money(o.total),
+                        money(o.toPay),
                         style: theme.textTheme.titleLarge!.copyWith(color: Pan.caramelo, fontSize: 19),
                       ),
                       const SizedBox(width: 10),
@@ -726,7 +727,9 @@ class _OrderCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          isCash
+                          o.paidWithCredit
+                              ? 'Pagado con saldo a favor'
+                              : isCash
                               ? (o.cashCollected ? 'Efectivo, cobrado' : 'Efectivo, por cobrar')
                               : (o.paymentVerified
                                     ? 'Transferencia verificada'
@@ -745,6 +748,12 @@ class _OrderCard extends StatelessWidget {
                     Text(
                       'Pan ${money(o.subtotal)} + envío ${money(o.shippingFee)}',
                       style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
+                    ),
+                  if (o.creditUsed > 0)
+                    Text(
+                      '💰 ${money(o.creditUsed)} pagado con su saldo a favor (el pedido vale ${money(o.total)})'
+                      '${o.creditReturned > 0 ? ' · se le regresó al cancelar' : ''}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: Pan.salvia, fontWeight: FontWeight.w700),
                     ),
                   // Mientras se seleccionan pedidos para borrar, los botones se esconden
                   // para no picar uno sin querer.

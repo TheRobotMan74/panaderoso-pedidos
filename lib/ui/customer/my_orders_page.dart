@@ -347,6 +347,20 @@ class _OrderCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                if (o.creditUsed > 0)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        const Text('💰', style: TextStyle(fontSize: 16)),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('Tu saldo a favor', style: theme.textTheme.bodyMedium)),
+                        Text('−${money(o.creditUsed)}',
+                            style: theme.textTheme.bodySmall!
+                                .copyWith(color: Pan.salvia, fontWeight: FontWeight.w800)),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -373,15 +387,25 @@ class _OrderCard extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '${isCash ? 'Efectivo' : 'Transferencia'}'
-                  '${o.paymentVerified ? ' · pago verificado ✓' : sentProof ? ' · captura enviada' : ''}',
+                  o.paidWithCredit
+                      ? 'Pagado con tu saldo a favor ✓'
+                      : '${isCash ? 'Efectivo' : 'Transferencia'}'
+                          '${o.paymentVerified ? ' · pago verificado ✓' : sentProof ? ' · captura enviada' : ''}',
                   style: theme.textTheme.bodySmall,
                 ),
               ),
-              Text(money(o.total),
+              Text(money(o.toPay),
                   style: theme.textTheme.titleLarge!.copyWith(color: Pan.caramelo, fontSize: 19)),
             ],
           ),
+          if (o.status == OrderStatus.cancelado && o.creditReturned > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '💰 Los ${money(o.creditReturned)} de tu saldo a favor regresaron a tu cuenta.',
+                style: theme.textTheme.bodySmall!.copyWith(color: Pan.salvia, fontWeight: FontWeight.w700),
+              ),
+            ),
           // Pidió con transferencia sin captura: aquí la sube cuando transfiera.
           if (proofMissing(o, DateTime.now())) ...[
             const SizedBox(height: 10),
@@ -572,8 +596,8 @@ class _ProofLaterState extends State<_ProofLater> {
                     const SizedBox(height: 2),
                     Text(
                       cfg == null || cfg.clabe.isEmpty
-                          ? 'Cuando transfieras ${money(o.total)}, sube aquí tu captura.'
-                          : 'Cuando transfieras ${money(o.total)} a ${cfg.accountHolder} '
+                          ? 'Cuando transfieras ${money(o.toPay)}, sube aquí tu captura.'
+                          : 'Cuando transfieras ${money(o.toPay)} a ${cfg.accountHolder} '
                               '(${cfg.bankName}), sube aquí tu captura.',
                       style: theme.textTheme.bodySmall,
                     ),
