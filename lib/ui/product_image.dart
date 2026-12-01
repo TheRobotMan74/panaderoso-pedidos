@@ -83,6 +83,19 @@ class _Placeholder extends StatelessWidget {
   const chocolate = [Color(0xFFF6E2D0), Color(0xFFD9A77F)];
   const fresa = [Color(0xFFFFE6E1), Color(0xFFF5B3A6)];
   const tomate = [Color(0xFFFFE8D6), Color(0xFFF4B07A)];
+  // Bebidas del mercadito (antes que "chocol", por el chocolate caliente).
+  if (n.contains('caf') ||
+      n.contains('capuch') ||
+      n.contains('latte') ||
+      n.contains('caliente') ||
+      n.contains('atole') ||
+      n == 'té' ||
+      n.startsWith('té ')) {
+    return ('☕', chocolate);
+  }
+  if (n.contains('agua') || n.contains('jugo') || n.contains('refresco') || n.contains('limonada')) {
+    return ('🥤', fresa);
+  }
   if (n.contains('chocol')) return ('🥐', chocolate);
   if (n.contains('pizza')) return ('🍕', tomate);
   if (n.contains('jam') || n.contains('queso')) return ('🥐', miel);

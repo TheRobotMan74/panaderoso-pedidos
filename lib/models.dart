@@ -915,6 +915,29 @@ class MarketItem {
       };
 }
 
+/// Algo que solo se vende en el mercadito, como el café. No está en el catálogo
+/// (products), así que los clientes nunca lo ven en los pedidos a domicilio.
+/// La lista se guarda en config/mercadito (campo "extras").
+class MarketExtra {
+  final String id;
+  final String name;
+  final double price;
+  const MarketExtra({required this.id, required this.name, required this.price});
+
+  MarketExtra copyWith({String? name, double? price}) =>
+      MarketExtra(id: id, name: name ?? this.name, price: price ?? this.price);
+
+  /// Null si el renglón guardado no sirve (sin id o sin nombre).
+  static MarketExtra? fromMap(Object? m) {
+    if (m is! Map) return null;
+    final id = m['id'], name = m['name'], price = m['price'];
+    if (id is! String || id.isEmpty || name is! String || name.trim().isEmpty) return null;
+    return MarketExtra(id: id, name: name.trim(), price: price is num ? price.toDouble() : 0);
+  }
+
+  Map<String, dynamic> toMap() => {'id': id, 'name': name, 'price': price};
+}
+
 /// Un mercadito (documento markets/{id}): el dueño lo abre con lo que lleva y
 /// lo cierra al terminar. Las ventas van aparte, en marketSales.
 class Market {

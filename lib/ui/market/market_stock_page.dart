@@ -28,15 +28,21 @@ class MarketStockPage extends StatefulWidget {
   State<MarketStockPage> createState() => _MarketStockPageState();
 }
 
-/// Un renglón: un pan del catálogo (o uno que ya iba en el mercadito).
+/// Un renglón: un pan del catálogo, algo que solo se vende en el mercadito (el
+/// café) o algo que ya iba en el mercadito.
 class _Row {
   final String id;
   final String name;
   final double price;
   final String? imageUrl;
   final List<String> flavors;
-  final bool inMenu;
-  const _Row(this.id, this.name, this.price, this.imageUrl, this.flavors, {this.inMenu = true});
+
+  /// Letrerito abajo del nombre ("No está en el menú de pedidos").
+  final String? note;
+
+  /// Es de la lista "Solo en el mercadito" (config/mercadito), no del catálogo.
+  final bool extra;
+  const _Row(this.id, this.name, this.price, this.imageUrl, this.flavors, {this.note, this.extra = false});
 }
 
 class _MarketStockPageState extends State<MarketStockPage> {
@@ -44,9 +50,12 @@ class _MarketStockPageState extends State<MarketStockPage> {
   final _flavorQty = <String, Map<String, int>>{};
   final _price = <String, double>{};
   late final _place = TextEditingController(text: widget.editing?.place ?? '');
+  List<Product>? _products;
+  List<MarketExtra>? _extras;
   List<_Row>? _rows;
   Market? _last;
   StreamSubscription<List<Product>>? _sub;
+  StreamSubscription<List<MarketExtra>>? _extrasSub;
 
   bool get _editing => widget.editing != null;
 
@@ -57,9 +66,19 @@ class _MarketStockPageState extends State<MarketStockPage> {
       _load(it);
     }
     _sub = Repo.instance.products().listen((list) {
-      if (!mounted) return;
-      setState(() => _rows = _buildRows(list));
-    }, onError: (_) => setState(() => _rows = _buildRows(const [])));
+      _products = list;
+      _rebuild();
+    }, onError: (_) {
+      _products = const [];
+      _rebuild();
+    });
+    _extrasSub = Repo.instance.marketExtras().listen((list) {
+      _extras = list;
+      _rebuild();
+    }, onError: (_) {
+      _extras ??= defaultMarketExtras;
+      _rebuild();
+    });
     if (!_editing) {
       // El lugar y lo que llevaste la vez pasada, para no escribirlo cada vez.
       Repo.instance.recentMarkets(limit: 1).first.then((l) {
@@ -81,7 +100,14 @@ class _MarketStockPageState extends State<MarketStockPage> {
     }
   }
 
-  List<_Row> _buildRows(List<Product> products) {
+  /// Los renglones salen cuando ya llegaron el catálogo y la lista del mercadito.
+  void _rebuild() {
+    final products = _products, extras = _extras;
+    if (!mounted || products == null || extras == null) return;
+    setState(() => _rows = _buildRows(products, extras));
+  }
+
+  List<_Row> _buildRows(List<Product> products, List<MarketExtra> extras) {
     final sorted = [...products]..sort((a, b) {
         if (a.available != b.available) return a.available ? -1 : 1;
         return a.sortOrder.compareTo(b.sortOrder);
@@ -92,13 +118,19 @@ class _MarketStockPageState extends State<MarketStockPage> {
       seen.add(p.id);
       // Sabores del pan, más los que ya iban en el mercadito (aunque ya no estén).
       final extra = _flavorQty[p.id]?.keys.where((f) => matchFlavor(p.flavors, f) == null) ?? const [];
-      rows.add(_Row(p.id, p.name, p.price, p.imageUrl, [...p.flavors, ...extra], inMenu: p.available));
+      rows.add(_Row(p.id, p.name, p.price, p.imageUrl, [...p.flavors, ...extra],
+          note: p.available ? null : 'No está en el menú de pedidos'));
     }
     // Panes que iban en el mercadito pero ya no están en el catálogo.
+    final extraIds = {for (final x in extras) x.id};
     for (final it in widget.editing?.items ?? const <MarketItem>[]) {
-      if (seen.contains(it.productId)) continue;
+      if (seen.contains(it.productId) || extraIds.contains(it.productId)) continue;
       rows.add(_Row(it.productId, it.name, it.price, it.imageUrl, it.flavors?.keys.toList() ?? const [],
-          inMenu: false));
+          note: 'No está en el menú de pedidos'));
+    }
+    // Al final, lo que solo se vende en el mercadito (el café).
+    for (final x in extras) {
+      rows.add(_Row(x.id, x.name, x.price, null, const [], extra: true));
     }
     return rows;
   }
@@ -106,6 +138,7 @@ class _MarketStockPageState extends State<MarketStockPage> {
   @override
   void dispose() {
     _sub?.cancel();
+    _extrasSub?.cancel();
     _place.dispose();
     super.dispose();
   }
@@ -181,6 +214,7 @@ class _MarketStockPageState extends State<MarketStockPage> {
   }
 
   Future<void> _editPrice(_Row r) async {
+    if (r.extra) return _editExtra(r);
     final c = TextEditingController(text: (_price[r.id] ?? r.price).toStringAsFixed(0));
     final v = await showDialog<double>(
       context: context,
@@ -213,11 +247,100 @@ class _MarketStockPageState extends State<MarketStockPage> {
     setState(() => _price[r.id] = v);
   }
 
+  /// Agregar (r == null), cambiar o quitar algo de "Solo en el mercadito". Se
+  /// guarda para los siguientes mercaditos.
+  Future<void> _editExtra([_Row? r]) async {
+    final extras = [...?_extras];
+    final current = r == null ? null : extras.where((x) => x.id == r.id).firstOrNull;
+    final name = TextEditingController(text: current?.name ?? '');
+    final price = TextEditingController(
+        text: current == null ? '' : (_price[current.id] ?? current.price).toStringAsFixed(0));
+    final result = await showDialog<_ExtraEdit>(
+      context: context,
+      builder: (ctx) {
+        void done() {
+          final n = name.text.trim();
+          final p = double.tryParse(price.text.replaceAll(',', '.'));
+          if (n.isEmpty || p == null || p < 0) return;
+          Navigator.pop(ctx, _ExtraEdit(n, p));
+        }
+
+        return AlertDialog(
+          title: Text(current == null ? 'Vender algo más' : current.name),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Solo sale en la caja del mercadito, no en los pedidos a domicilio.',
+                  style: Theme.of(ctx).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              TextField(
+                controller: name,
+                autofocus: current == null,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(labelText: 'Nombre', hintText: 'Chocolate caliente'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: price,
+                autofocus: current != null,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Precio', prefixText: r'$ '),
+                onSubmitted: (_) => done(),
+              ),
+            ],
+          ),
+          actions: [
+            if (current != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, const _ExtraEdit.remove()),
+                style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+                child: const Text('Quitar'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            FilledButton(onPressed: done, child: const Text('Listo')),
+          ],
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    final List<MarketExtra> next;
+    if (current == null) {
+      next = [
+        ...extras,
+        MarketExtra(id: newMarketExtraId(DateTime.now()), name: result.name, price: result.price)
+      ];
+    } else if (result.remove) {
+      // Si ya iba en este mercadito con ventas, sigue en la lista de abajo.
+      next = [
+        for (final x in extras)
+          if (x.id != current.id) x
+      ];
+    } else {
+      next = [
+        for (final x in extras) x.id == current.id ? x.copyWith(name: result.name, price: result.price) : x
+      ];
+      _price[current.id] = result.price;
+    }
+    _extras = next;
+    _rebuild();
+    // Sin await: con mala señal se guarda en el celular y se sube después.
+    unawaited(Repo.instance.saveMarketExtras(next).catchError((Object e) => debugPrint('Mercadito: $e')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final rows = _rows;
     final pieces = _pieces;
+    final bread = [
+      for (final r in rows ?? const <_Row>[])
+        if (!r.extra) r
+    ];
+    final extras = [
+      for (final r in rows ?? const <_Row>[])
+        if (r.extra) r
+    ];
     return Scaffold(
       appBar: AppBar(title: Text(_editing ? 'Cambiar lo que llevo' : '¿Qué llevas hoy?')),
       body: rows == null
@@ -256,7 +379,8 @@ class _MarketStockPageState extends State<MarketStockPage> {
                     ),
                   ],
                   const SizedBox(height: 6),
-                  for (final (i, r) in rows.indexed)
+                  for (final (i, r) in [...bread, ...extras].indexed) ...[
+                    if (i == bread.length) const _ExtrasHeader(),
                     FadeSlideIn(
                       index: i,
                       child: _StockCard(
@@ -268,6 +392,16 @@ class _MarketStockPageState extends State<MarketStockPage> {
                         onPrice: () => _editPrice(r),
                       ),
                     ),
+                  ],
+                  if (extras.isEmpty) const _ExtrasHeader(),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _editExtra(),
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(extras.isEmpty ? 'Agregar café u otra cosa' : 'Agregar otra cosa'),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -285,6 +419,43 @@ class _MarketStockPageState extends State<MarketStockPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Lo que regresa el cuadro de "Solo en el mercadito".
+class _ExtraEdit {
+  final String name;
+  final double price;
+  final bool remove;
+  const _ExtraEdit(this.name, this.price) : remove = false;
+  const _ExtraEdit.remove()
+      : name = '',
+        price = 0,
+        remove = true;
+}
+
+/// "☕ Solo en el mercadito": arriba del café y de lo que se vende solo ahí.
+class _ExtrasHeader extends StatelessWidget {
+  const _ExtrasHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 18, 4, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('☕  Solo en el mercadito', style: theme.textTheme.titleMedium!.copyWith(color: Pan.tostado)),
+          const SizedBox(height: 2),
+          Text(
+            'No salen en los pedidos a domicilio. Cada vaso cuenta como una pieza: '
+            '5 litros de café dan unos 16 vasos de 12 oz. Toca el precio para cambiarlo o quitarlo.',
+            style: theme.textTheme.bodySmall!.copyWith(color: Pan.canela),
+          ),
+        ],
       ),
     );
   }
@@ -325,7 +496,7 @@ class _StockCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(row.name, style: theme.textTheme.titleMedium),
-                    if (!row.inMenu) Text('No está en el menú de pedidos', style: theme.textTheme.bodySmall),
+                    if (row.note != null) Text(row.note!, style: theme.textTheme.bodySmall),
                     InkWell(
                       onTap: onPrice,
                       borderRadius: BorderRadius.circular(8),

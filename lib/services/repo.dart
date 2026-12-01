@@ -7,12 +7,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../logic/market.dart' show marketExtrasFrom;
 import '../models.dart';
 
 /// Acceso a los datos en Firebase. Colecciones:
 /// users, products, deliveryDays, dayStock, orders, config/app, tracking/current,
 /// reviews (una por pedido), suggestions (ideas de pan nuevo), dayRequests
-/// (días y horas que sugieren los clientes), markets y marketSales (mercadito),
+/// (días y horas que sugieren los clientes), markets y marketSales (mercadito;
+/// lo que solo se vende ahí, como el café, en config/mercadito),
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro).
 class Repo {
   Repo._();
@@ -673,6 +675,16 @@ class Repo {
       .where('date', isLessThan: toDate)
       .snapshots()
       .map((s) => s.docs.map((d) => Market.fromMap(d.id, d.data())).toList());
+
+  DocumentReference<Map<String, dynamic>> get _marketConfig => _db.collection('config').doc('mercadito');
+
+  /// Lo que se vende solo en el mercadito (el café). Va en su propio documento,
+  /// fuera del catálogo, para que los clientes no lo vean en los pedidos.
+  Stream<List<MarketExtra>> marketExtras() => _marketConfig.snapshots().map((s) => marketExtrasFrom(s.data()));
+
+  /// Guarda esa lista. Sin await, igual que lo demás del mercadito.
+  Future<void> saveMarketExtras(List<MarketExtra> list) =>
+      _marketConfig.set({'extras': [for (final x in list) x.toMap()]}, SetOptions(merge: true));
 
   /// Abre un mercadito con lo que llevas. Regresa su id (ya se puede usar
   /// aunque todavía no se suba).

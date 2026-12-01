@@ -12,6 +12,21 @@ import 'flavors.dart';
 ///   tablet y la sube sola cuando vuelve.
 /// - Lo que queda = lo que llevas − lo vendido (sin las ventas canceladas).
 
+/// Lo que se vende solo en el mercadito si el dueño nunca ha tocado la lista:
+/// el café (vaso de 12 oz a $25).
+const defaultMarketExtras = [MarketExtra(id: 'extra-cafe', name: 'Café', price: 25)];
+
+/// La lista de config/mercadito. Sin documento (o sin la lista) trae el café;
+/// si el dueño la dejó vacía, se respeta vacía.
+List<MarketExtra> marketExtrasFrom(Map<String, dynamic>? data) {
+  final raw = data?['extras'];
+  if (raw is! List) return defaultMarketExtras;
+  return [for (final x in raw) ?MarketExtra.fromMap(x)];
+}
+
+/// Id para algo nuevo del mercadito (no choca con los ids del catálogo).
+String newMarketExtraId(DateTime now) => 'extra-${now.millisecondsSinceEpoch}';
+
 /// Un botón de la caja: un pan, o un sabor de un pan (cada sabor de dona es su
 /// propio botón, para vender con un solo toque).
 class MarketUnit {

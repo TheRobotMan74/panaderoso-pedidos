@@ -141,6 +141,47 @@ void main() {
       );
     });
 
+    test('el café sale solo en el mercadito: viene de config/mercadito, no del catálogo', () {
+      // Sin documento (o sin lista): trae el café a \$25.
+      expect(marketExtrasFrom(null).map((x) => (x.name, x.price)), [('Café', 25.0)]);
+      expect(marketExtrasFrom({'otro': 1}).single.id, 'extra-cafe');
+      // Si el dueño quitó todo, se respeta vacía.
+      expect(marketExtrasFrom({'extras': []}), isEmpty);
+      // Lo que no sirve se ignora; lo bueno se lee igual que se guardó.
+      final list = marketExtrasFrom({
+        'extras': [
+          {'id': 'extra-cafe', 'name': ' Café ', 'price': 30},
+          {'id': '', 'name': 'Sin id', 'price': 10},
+          {'id': 'x', 'name': '', 'price': 10},
+          'basura',
+          const MarketExtra(id: 'extra-1', name: 'Chocolate caliente', price: 28).toMap(),
+        ],
+      });
+      expect(list.map((x) => (x.id, x.name, x.price)),
+          [('extra-cafe', 'Café', 30.0), ('extra-1', 'Chocolate caliente', 28.0)]);
+      expect(newMarketExtraId(DateTime(2026, 12, 1)), startsWith('extra-'));
+    });
+
+    test('el café se lleva y se vende como cualquier pan (cada vaso es una pieza)', () {
+      final items = cleanMarketItems(const [
+        MarketItem(productId: 'choco', name: 'Chocolatín', price: 35, qty: 2),
+        MarketItem(productId: 'extra-cafe', name: 'Café', price: 25, qty: 16),
+        MarketItem(productId: 'extra-2', name: 'Agua', price: 15, qty: 0),
+      ]);
+      expect(items.map((i) => i.productId), ['choco', 'extra-cafe']);
+      final m = Market(id: 'm2', date: '2026-12-05', place: '', items: items);
+      final units = marketUnits(m);
+      final t = MarketTicket();
+      t.add(unitKey('extra-cafe', ''), left: 16);
+      t.add(unitKey('extra-cafe', ''), left: 16);
+      t.add(unitKey('choco', ''), left: 2);
+      expect(t.total(units), 85);
+      final sold = t.toItems(units);
+      expect(sold.map((i) => (i.name, i.qty)), [('Café', 2), ('Chocolatín', 1)]);
+      final left = remainingByUnit(units, [_sale('a', sold)]);
+      expect(left[unitKey('extra-cafe', '')], 14);
+    });
+
     test('la cuenta de la tablet tiene su propio rol', () {
       expect(roleFromString('caja'), Role.caja);
       expect(roleFromString('dueno'), Role.dueno);
@@ -153,6 +194,7 @@ void main() {
       WidgetTester tester, {
       List<MarketSale> sales = const [],
       Size size = const Size(1280, 800),
+      Market market = _market,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -163,7 +205,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: buildPanTheme(),
         home: MarketPosView(
-          market: _market,
+          market: market,
           sales: sales,
           ticket: ticket,
           onSell: (items, total, pay, received) {
@@ -217,6 +259,33 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('¡Gracias!'), findsNothing);
       expect(find.text('Toca un pan para empezar'), findsOneWidget);
+    });
+
+    testWidgets('el café tiene su botón en la caja y se cobra a \$25', (tester) async {
+      const cafe = MarketItem(productId: 'extra-cafe', name: 'Café', price: 25, qty: 16);
+      final sold = await abrirCaja(tester,
+          market: const Market(id: 'm1', date: '2026-11-28', place: '', items: [_choco, _donas, cafe]));
+      await tester.tap(find.text('Café').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Café').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Chocolatín').first);
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.text('Cobrar \$85'), findsOneWidget);
+      await tester.tap(find.text('Cobrar \$85'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.text('\$100'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('\$15'), findsOneWidget);
+      await tester.tap(find.text('Listo, cobrado'));
+      await tester.pump(const Duration(milliseconds: 800));
+
+      final (items, total, _, _) = sold.single;
+      expect(total, 85);
+      expect(items.map((i) => '${i.qty} ${i.name}'), ['2 Café', '1 Chocolatín']);
+      expect(items.first.productId, 'extra-cafe');
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('lo agotado no se puede tocar', (tester) async {
