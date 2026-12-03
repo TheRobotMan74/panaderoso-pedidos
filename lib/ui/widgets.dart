@@ -626,10 +626,17 @@ class WideFrame extends StatelessWidget {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  /// Qué tan grande se dibuja todo (1 = normal; 0.8 = todo al 80 %, cabe más).
+  /// Lo usa la caja del mercadito mientras está abierta (ver CajaSize).
+  static final zoom = ValueNotifier<double>(1);
+
+  static final _changes = Listenable.merge([fullWidth, zoom]);
+
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-        valueListenable: fullWidth,
-        builder: (context, full, _) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _changes,
+        builder: (context, _) {
+          final full = fullWidth.value;
           final mq = MediaQuery.of(context);
           final framed = full == 0 && mq.size.width > maxWidth + 40;
           final width = framed ? maxWidth : mq.size.width;
@@ -644,13 +651,55 @@ class WideFrame extends StatelessWidget {
                 // Las pantallas de adentro "creen" que la ventana mide lo mismo que el marco.
                 child: MediaQuery(
                   data: mq.copyWith(size: Size(width, mq.size.height)),
-                  child: ClipRect(child: child),
+                  child: ClipRect(child: Zoom(scale: zoom.value, child: child)),
                 ),
               ),
             ),
           );
         },
       );
+}
+
+/// Dibuja [child] más chico o más grande, como si la pantalla midiera
+/// 1/[scale] de lo que mide: con 0.8 caben más cosas y todo se ve al 80 %.
+/// Los toques, las ventanitas y el teclado siguen funcionando igual.
+///
+/// Siempre arma el mismo árbol (también en 1), para que cambiar el tamaño no
+/// reinicie lo que hay adentro.
+class Zoom extends StatelessWidget {
+  final double scale;
+  final Widget child;
+  const Zoom({super.key, required this.scale, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final s = scale.isFinite && scale > 0 ? scale.clamp(0.4, 2.5) : 1.0;
+    final inner = mq.size / s;
+    return SizedBox.fromSize(
+      size: mq.size,
+      child: FittedBox(
+        fit: BoxFit.fill,
+        alignment: Alignment.topLeft,
+        child: SizedBox.fromSize(
+          size: inner,
+          child: MediaQuery(
+            data: s == 1
+                ? mq
+                : mq.copyWith(
+                    size: inner,
+                    devicePixelRatio: mq.devicePixelRatio * s,
+                    padding: mq.padding / s,
+                    viewPadding: mq.viewPadding / s,
+                    viewInsets: mq.viewInsets / s,
+                    systemGestureInsets: mq.systemGestureInsets / s,
+                  ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Medidas para pantallas grandes: tablets, plegables abiertos y la compu.
