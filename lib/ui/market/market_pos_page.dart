@@ -14,6 +14,7 @@ import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'caja_size.dart';
 
 /// La caja del mercadito. Es la pantalla de inicio de la tablet del puesto
 /// (cuenta "caja") y el dueño también la puede abrir en su celular.
@@ -39,18 +40,33 @@ class _MarketPosPageState extends State<MarketPosPage> {
   Stream<({List<MarketSale> sales, bool offline})>? _sales;
   String? _lastMarket;
 
+  /// Si la caja está aplicando su tamaño a la pantalla (ver CajaSize).
+  bool _sized = false;
+
   @override
   void initState() {
     super.initState();
     // En la tablet la caja usa toda la pantalla (sin marco ni barras de Android).
     WideFrame.useFullWidth(true);
+    // Y del tamaño que se escogió en este aparato (⋮ → Tamaño de la pantalla).
+    CajaSize.hold();
+    _sized = true;
     if (widget.asCaja) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky).catchError((_) {});
     }
   }
 
+  /// Al salir de la caja el panel regresa a su tamaño normal desde que empieza
+  /// la animación, no hasta que termina.
+  void _releaseSize() {
+    if (!_sized) return;
+    _sized = false;
+    CajaSize.release();
+  }
+
   @override
   void dispose() {
+    _releaseSize();
     WideFrame.useFullWidth(false);
     if (widget.asCaja) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge).catchError((_) {});
@@ -155,7 +171,12 @@ class _MarketPosPageState extends State<MarketPosPage> {
             ),
           );
         }
-        return FadeThroughSwitcher(child: page);
+        return PopScope(
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) _releaseSize();
+          },
+          child: FadeThroughSwitcher(child: page),
+        );
       },
     );
   }
@@ -276,15 +297,17 @@ class _MarketPosViewState extends State<MarketPosView> {
             pending: pending,
             asCaja: widget.asCaja,
             onSales: _openSales,
+            onSize: () => showCajaSizeSheet(context),
             onExit: widget.onExit,
           );
           final grid = ListenableBuilder(
-            listenable: widget.ticket,
+            listenable: Listenable.merge([widget.ticket, CajaSize.panes]),
             builder: (context, _) => _UnitGrid(
               units: units,
               remaining: remaining,
               ticket: widget.ticket,
               maxTile: wide ? 236 : (c.maxWidth >= 600 ? 250 : 210),
+              tileScale: CajaSize.panes.value,
             ),
           );
           final Widget body;
@@ -360,6 +383,7 @@ class _PosHeader extends StatelessWidget {
   final int pending;
   final bool asCaja;
   final VoidCallback onSales;
+  final VoidCallback onSize;
   final VoidCallback onExit;
   const _PosHeader({
     required this.market,
@@ -367,6 +391,7 @@ class _PosHeader extends StatelessWidget {
     required this.pending,
     required this.asCaja,
     required this.onSales,
+    required this.onSize,
     required this.onExit,
   });
 
@@ -407,11 +432,22 @@ class _PosHeader extends StatelessWidget {
           PopupMenuButton<String>(
             tooltip: 'Más',
             icon: const Icon(Icons.more_vert_rounded, color: Pan.canela),
-            onSelected: (v) => v == 'ventas' ? onSales() : onExit(),
+            onSelected: (v) => switch (v) {
+              'ventas' => onSales(),
+              'tamano' => onSize(),
+              _ => onExit(),
+            },
             itemBuilder: (_) => [
               const PopupMenuItem(
                 value: 'ventas',
                 child: ListTile(leading: Icon(Icons.receipt_long_rounded), title: Text('Ventas de hoy')),
+              ),
+              const PopupMenuItem(
+                value: 'tamano',
+                child: ListTile(
+                  leading: Icon(Icons.zoom_out_map_rounded),
+                  title: Text('Tamaño de la pantalla'),
+                ),
               ),
               PopupMenuItem(
                 value: 'salir',
@@ -495,8 +531,16 @@ class _UnitGrid extends StatelessWidget {
   final Map<String, int> remaining;
   final MarketTicket ticket;
   final double maxTile;
-  const _UnitGrid(
-      {required this.units, required this.remaining, required this.ticket, required this.maxTile});
+
+  /// Tamaño de los panes que se escogió (1 = normal, 0.8 = al 80 %).
+  final double tileScale;
+  const _UnitGrid({
+    required this.units,
+    required this.remaining,
+    required this.ticket,
+    required this.maxTile,
+    this.tileScale = 1,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -507,12 +551,14 @@ class _UnitGrid extends StatelessWidget {
         message: 'Agrégalos en tu panel: Mercadito → Cambiar panes.',
       );
     }
+    final f = tileScale.clamp(0.4, 2.0);
+    final gap = (phone ? 12 : 18) * f.clamp(0.7, 1.0);
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(phone ? 12 : 24, 12, phone ? 12 : 24, 24),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: maxTile,
-        mainAxisSpacing: phone ? 12 : 18,
-        crossAxisSpacing: phone ? 12 : 18,
+        maxCrossAxisExtent: maxTile * f,
+        mainAxisSpacing: gap,
+        crossAxisSpacing: gap,
         childAspectRatio: 0.8,
       ),
       itemCount: units.length,
@@ -522,12 +568,23 @@ class _UnitGrid extends StatelessWidget {
         final left = (remaining[u.key] ?? 0) - inTicket;
         return FadeSlideIn(
           index: i,
-          child: UnitTile(
-            unit: u,
-            inTicket: inTicket,
-            left: left,
-            onAdd: left > 0 ? () => ticket.add(u.key, left: remaining[u.key] ?? 0) : null,
-            onRemove: inTicket > 0 ? () => ticket.remove(u.key) : null,
+          // El pan se arma a su tamaño de siempre y se dibuja más chico o más
+          // grande: así las letras y los botoncitos crecen o se encogen con él.
+          child: LayoutBuilder(
+            builder: (context, c) => FittedBox(
+              fit: BoxFit.fill,
+              child: SizedBox(
+                width: c.maxWidth / f,
+                height: c.maxHeight / f,
+                child: UnitTile(
+                  unit: u,
+                  inTicket: inTicket,
+                  left: left,
+                  onAdd: left > 0 ? () => ticket.add(u.key, left: remaining[u.key] ?? 0) : null,
+                  onRemove: inTicket > 0 ? () => ticket.remove(u.key) : null,
+                ),
+              ),
+            ),
           ),
         );
       },
