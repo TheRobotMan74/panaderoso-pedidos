@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/market.dart' show marketExtrasFrom;
 import '../models.dart';
@@ -17,7 +18,8 @@ import '../models.dart';
 /// (días y horas que sugieren los clientes), markets y marketSales (mercadito;
 /// lo que solo se vende ahí, como el café, en config/mercadito),
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
-/// saldos (saldo a favor de cada cliente; solo lo escribe el servidor).
+/// saldos (saldo a favor de cada cliente; solo lo escribe el servidor),
+/// config/costos (lo que cuesta hacer cada pan, para la ganancia real; solo el dueño).
 class Repo {
   Repo._();
   static final instance = Repo._();
@@ -327,6 +329,29 @@ class Repo {
 
   Future<void> saveConfig(AppConfig c) =>
       _db.collection('config').doc('app').set(c.toMap());
+
+  // ---------- Costos (ganancia real) ----------
+
+  /// Lo que cuesta hacer cada pan, para la ganancia real en Ventas. Solo lo lee
+  /// el dueño (firestore.rules). Ver logic/costs.dart.
+  DocumentReference<Map<String, dynamic>> get _costs => _db.collection('config').doc('costos');
+
+  Stream<CostBook> costs() => _costs.snapshots().map((s) => CostBook.fromMap(s.data()));
+
+  /// Guarda el costo de un pan (reemplaza solo ese pan). Sin await: funciona sin señal.
+  Future<void> saveItemCost(ItemCost c) => _costs.set({
+        'items': {c.id: c.toMap()},
+      }, SetOptions(mergeFields: [FieldPath(['items', c.id])]));
+
+  Future<void> removeItemCost(String id) => _costs.set({
+        'items': {id: FieldValue.delete()},
+      }, SetOptions(merge: true));
+
+  /// Restar o no la gasolina, y su precio por km (null = el del envío).
+  Future<void> saveGasCost({required bool on, double? perKm}) => _costs.set({
+        'gasolina': on,
+        'gasolinaPorKm': perKm ?? FieldValue.delete(),
+      }, SetOptions(merge: true));
 
   // ---------- Pedidos ----------
 

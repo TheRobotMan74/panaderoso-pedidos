@@ -45,8 +45,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // config/costos (lo que le cuesta al dueño hacer cada pan) solo lo ve el dueño.
     match /config/{doc} {
-      allow read: if signedIn();
+      allow read: if signedIn() && (doc != 'costos' || isOwner());
       allow write: if isOwner();
     }
 
