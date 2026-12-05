@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 
+import '../../logic/costs.dart';
 import '../../logic/sales.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
@@ -11,6 +12,7 @@ import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'costs_page.dart';
 import 'history_page.dart';
 
 /// Colores de la gráfica (revisados para daltonismo y contraste sobre el papel
@@ -22,6 +24,12 @@ abstract final class SalesColors {
   static const eje = Color(0xFFD6C2A4);
   static const sube = Pan.salvia;
   static const baja = Pan.terracota;
+
+  /// Barra de la ganancia real (insumos | gasolina | lo que te quedó), validada
+  /// para daltonismo junto con los otros dos sobre el papel de las tarjetas.
+  static const insumos = domicilio;
+  static const gasolina = mercadito;
+  static const ganancia = Color(0xFF56902F);
 }
 
 const _weekdayNames = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
@@ -109,7 +117,7 @@ String bucketDetail(SalesBucket b) {
 }
 
 /// Frases cortas con lo más importante del periodo (máximo [max]).
-List<String> salesInsights(SalesStats s, {int max = 4}) {
+List<String> salesInsights(SalesStats s, {int max = 4, ProfitStats? profit}) {
   final out = <String>[];
   final range = s.period.range;
   if (s.unmarked > 0) {
@@ -136,6 +144,17 @@ List<String> salesInsights(SalesStats s, {int max = 4}) {
     out.add(
       'El pan que más sale es ${top.name}: ${_pct(top.pieces / breadPieces)} de las piezas '
       '(${top.pieces} de $breadPieces).',
+    );
+  }
+  // Con costos: cuál pan deja más por pieza y cuál menos.
+  final known = [
+    for (final p in profit?.products ?? const <ProductProfit>[])
+      if (p.known && !p.extra && p.profitPerPiece != null) p,
+  ]..sort((a, b) => b.profitPerPiece!.compareTo(a.profitPerPiece!));
+  if (known.length >= 2 && (known.first.profitPerPiece! - known.last.profitPerPiece!) >= 1) {
+    out.add(
+      'Por pieza, ${known.first.name} es el que más te deja (${moneyCents(known.first.profitPerPiece!)}) '
+      'y ${known.last.name} el que menos (${moneyCents(known.last.profitPerPiece!)}).',
     );
   }
   final strong = s.strongDays;
@@ -191,6 +210,8 @@ class _SalesPageState extends State<SalesPage> {
   late final Stream<List<BakeryOrder>> _orders = Repo.instance.allOrders();
   late final Stream<List<MarketSale>> _sales = Repo.instance.allMarketSales().handleError((_) {});
   late final Stream<List<Market>> _markets = Repo.instance.allMarkets().handleError((_) {});
+  late final Stream<CostBook> _costs = Repo.instance.costs().handleError((_) {});
+  late final Stream<AppConfig> _config = Repo.instance.config().handleError((_) {});
 
   void _setRange(SalesRange r) {
     if (r == _period.range) return;
@@ -205,7 +226,16 @@ class _SalesPageState extends State<SalesPage> {
     final now = DateTime.now();
     final canNext = !_period.shift(1).isFuture(now);
     return Scaffold(
-      appBar: AppBar(title: const Text('Ventas')),
+      appBar: AppBar(
+        title: const Text('Ventas'),
+        actions: [
+          IconButton(
+            tooltip: 'Lo que te cuesta cada pan',
+            onPressed: () => openCosts(context),
+            icon: const Icon(Icons.savings_rounded),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           MaxWidth(
@@ -251,20 +281,28 @@ class _SalesPageState extends State<SalesPage> {
                 stream: _sales,
                 builder: (context, sSnap) => StreamBuilder<List<Market>>(
                   stream: _markets,
-                  builder: (context, mSnap) {
-                    if (oSnap.hasError) {
-                      return EmptyState(title: 'No cargaron las ventas', message: '${oSnap.error}');
-                    }
-                    if (!oSnap.hasData) return const SkeletonList(count: 3);
-                    return SalesBody(
-                      key: ValueKey(_period),
-                      period: _period,
-                      orders: oSnap.data!,
-                      sales: sSnap.data ?? const [],
-                      markets: mSnap.data ?? const [],
-                      now: now,
-                    );
-                  },
+                  builder: (context, mSnap) => StreamBuilder<CostBook>(
+                    stream: _costs,
+                    builder: (context, cSnap) => StreamBuilder<AppConfig>(
+                      stream: _config,
+                      builder: (context, aSnap) {
+                        if (oSnap.hasError) {
+                          return EmptyState(title: 'No cargaron las ventas', message: '${oSnap.error}');
+                        }
+                        if (!oSnap.hasData) return const SkeletonList(count: 3);
+                        return SalesBody(
+                          key: ValueKey(_period),
+                          period: _period,
+                          orders: oSnap.data!,
+                          sales: sSnap.data ?? const [],
+                          markets: mSnap.data ?? const [],
+                          costs: cSnap.data,
+                          config: aSnap.data ?? const AppConfig(),
+                          now: now,
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -281,6 +319,12 @@ class SalesBody extends StatelessWidget {
   final List<BakeryOrder> orders;
   final List<MarketSale> sales;
   final List<Market> markets;
+
+  /// Lo que cuesta hacer cada pan. Null = todavía no carga (no se enseña la ganancia).
+  final CostBook? costs;
+
+  /// Para la gasolina: punto de salida y precio por km.
+  final AppConfig config;
   final DateTime now;
   const SalesBody({
     super.key,
@@ -288,6 +332,8 @@ class SalesBody extends StatelessWidget {
     required this.orders,
     this.sales = const [],
     this.markets = const [],
+    this.costs,
+    this.config = const AppConfig(),
     required this.now,
   });
 
@@ -309,13 +355,29 @@ class SalesBody extends StatelessWidget {
             'qué pan sale más y quiénes son tus mejores clientes.',
       );
     }
-    final insights = salesInsights(s);
+    final c = costs;
+    final profit = c == null || c.isEmpty
+        ? null
+        : ProfitStats.compute(period: period, orders: orders, sales: sales, costs: c, cfg: config);
+    final profitBefore = profit == null
+        ? null
+        : ProfitStats.compute(
+            period: period.previousToDate(now),
+            orders: orders,
+            sales: sales,
+            costs: c!,
+            cfg: config,
+          );
+    final insights = salesInsights(s, profit: profit);
     final children = <Widget>[
       _HeroCard(stats: s, before: prev),
+      if (s.total > 0 && c != null)
+        profit == null ? const ProfitInvite() : ProfitCard(profit: profit, before: profitBefore),
       if (insights.isNotEmpty) _InsightsCard(lines: insights),
       if (s.total > 0) _ChartCard(stats: s, now: now),
       if (s.total > 0) _MoneyCard(stats: s),
       if (s.products.isNotEmpty) _ProductsCard(stats: s),
+      if (profit != null && profit.products.any((p) => p.known)) ProductProfitCard(profit: profit),
       if (period.range != SalesRange.semana && s.strongDays.length >= 2) _WeekdaysCard(stats: s),
       if (s.hours.length >= 2) _HoursCard(stats: s),
       if (s.customers.isNotEmpty) _CustomersCard(stats: s),
@@ -1028,6 +1090,7 @@ class _BarRow extends StatelessWidget {
   final String value;
   final String? valueNote;
   final double fraction;
+  final Color color;
   const _BarRow({
     required this.leading,
     required this.title,
@@ -1035,6 +1098,7 @@ class _BarRow extends StatelessWidget {
     required this.value,
     this.valueNote,
     required this.fraction,
+    this.color = SalesColors.domicilio,
   });
 
   @override
@@ -1065,7 +1129,7 @@ class _BarRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                _HBar(fraction: fraction),
+                _HBar(fraction: fraction, color: color),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -1405,6 +1469,307 @@ class _MarketCard extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Invitación a poner costos (cuando todavía no hay ninguno).
+class ProfitInvite extends StatelessWidget {
+  const ProfitInvite({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PanCard(
+      color: Pan.salviaClara,
+      onTap: () => openCosts(context),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('💰', style: TextStyle(fontSize: 26)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Saca tu ganancia real', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text(
+                  'Pon lo que te cuesta hacer cada pan (harina, mantequilla, relleno, la bolsa…) '
+                  'y aquí ves cuánto te queda de verdad, ya sin insumos ni gasolina.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Poner mis costos →',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: Pan.caramelo),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "▲ 12% más que la semana pasada" para la ganancia. Null si no hay con qué comparar.
+({String arrow, String text, int sign})? profitChangeLabel(ProfitStats now, ProfitStats before) {
+  final f = salesChange(now.profit, before.profit);
+  if (f == null) return null;
+  final vs = comparedTo(before.period);
+  if (f.abs() < 0.005) return (arrow: '=', text: 'Igual que $vs', sign: 0);
+  return f > 0
+      ? (arrow: '▲', text: '${_pct(f)} más que $vs', sign: 1)
+      : (arrow: '▼', text: '${_pct(-f)} menos que $vs', sign: -1);
+}
+
+/// "12 km", "8.5 km".
+String _km(double km) =>
+    km >= 10 || km == km.roundToDouble() ? '${km.round()} km' : '${km.toStringAsFixed(1)} km';
+
+/// Ganancia real: lo vendido menos insumos y gasolina, con una barra partida.
+class ProfitCard extends StatelessWidget {
+  final ProfitStats profit;
+  final ProfitStats? before;
+  const ProfitCard({super.key, required this.profit, this.before});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = profit;
+    final theme = Theme.of(context);
+    final change = before == null ? null : profitChangeLabel(p, before!);
+    final margin = p.margin;
+    final losing = p.profit < 0;
+    final costedPieces = p.products.where((x) => x.known && !x.extra).fold(0, (a, x) => a + x.pieces);
+    final costedExtras = p.products.where((x) => x.known && x.extra).fold(0, (a, x) => a + x.pieces);
+    final showGas = p.gasOn && p.routes > 0 && p.gas > 0;
+    final missing = p.missing.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return PanCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _CardTitle(
+            'Ganancia real',
+            subtitle: 'Lo vendido menos lo que te cuesta hacerlo',
+            trailing: TextButton(onPressed: () => openCosts(context), child: const Text('Costos')),
+          ),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: p.profit),
+            duration: Motion.of(context, const Duration(milliseconds: 700)),
+            curve: Motion.curva,
+            builder: (context, v, _) => Text(
+              money(v),
+              style: TextStyle(
+                fontSize: 34,
+                height: 1.15,
+                fontWeight: FontWeight.w800,
+                color: losing ? Pan.terracota : Pan.cacao,
+              ),
+            ),
+          ),
+          if (change != null)
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '${change.arrow} ',
+                    style: TextStyle(
+                      color: switch (change.sign) {
+                        1 => SalesColors.sube,
+                        -1 => SalesColors.baja,
+                        _ => Pan.canela,
+                      },
+                    ),
+                  ),
+                  TextSpan(text: change.text),
+                ],
+              ),
+              style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            losing
+                ? 'Estás perdiendo: lo que gastas es más de lo que vendes. Revisa tus costos o tus precios.'
+                : margin == null
+                ? ''
+                : 'Te quedas con \$${(margin * 100).round()} de cada \$100 que vendes.',
+            style: theme.textTheme.bodyMedium!.copyWith(color: losing ? Pan.terracota : null),
+          ),
+          if (!losing && p.sales > 0) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              label:
+                  'De ${money(p.sales)}: insumos ${money(p.ingredients)}'
+                  '${showGas ? ', gasolina ${money(p.gas)}' : ''}, te quedó ${money(p.profit)}',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  height: 10,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (amount, color) in [
+                        (p.ingredients, SalesColors.insumos),
+                        if (showGas) (p.gas, SalesColors.gasolina),
+                        (p.profit, SalesColors.ganancia),
+                      ])
+                        if (amount > 0) ...[
+                          Expanded(
+                            flex: math.max(1, (amount / p.sales * 1000).round()),
+                            child: ColoredBox(color: color),
+                          ),
+                          if (color != SalesColors.ganancia) const SizedBox(width: 2),
+                        ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          _Line(emoji: '🧾', label: 'Vendiste', value: money(p.sales)),
+          _KeyLine(
+            color: SalesColors.insumos,
+            label:
+                'Insumos (${_plural(costedPieces, 'pieza', 'piezas')}'
+                '${costedExtras > 0 ? ' + $costedExtras del mercadito' : ''})',
+            value: '−${money(p.ingredients)}',
+          ),
+          if (p.giftIngredients >= 1)
+            Padding(
+              padding: const EdgeInsets.only(left: 26, bottom: 2),
+              child: Text(
+                'Incluye ${money(p.giftIngredients)} de ${_plural(p.giftPieces, 'pieza regalada', 'piezas regaladas')}.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          if (showGas)
+            _KeyLine(
+              color: SalesColors.gasolina,
+              label: 'Gasolina aprox. (${_km(p.gasKm)}, ${_plural(p.routes, 'reparto', 'repartos')})',
+              value: '−${money(p.gas)}',
+            ),
+          const Divider(height: 14),
+          _KeyLine(
+            color: losing ? Pan.terracota : SalesColors.ganancia,
+            label: 'Te quedó',
+            value: money(p.profit),
+            bold: true,
+          ),
+          if (missing.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.fromLTRB(12, 10, 6, 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8E1DC),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '⚠️ Sin costo: ${missing.take(4).map((e) => '${e.key} (${e.value})').join(', ')}'
+                    '${missing.length > 4 ? '…' : ''}. No se restaron, así que tu ganancia real es menor.',
+                    style: theme.textTheme.bodySmall!.copyWith(
+                      color: Pan.terracota,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  TextButton(onPressed: () => openCosts(context), child: const Text('Poner costos')),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Un renglón con un cuadrito de color (la leyenda de la barra) en lugar de emoji.
+class _KeyLine extends StatelessWidget {
+  final Color color;
+  final String label;
+  final String value;
+  final bool bold;
+  const _KeyLine({required this.color, required this.label, required this.value, this.bold = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 26,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(label, style: bold ? style.copyWith(fontWeight: FontWeight.w800) : style),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: style.copyWith(fontWeight: FontWeight.w800, fontSize: bold ? 17 : null),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lo que te deja cada pan: lo cobrado menos sus insumos.
+class ProductProfitCard extends StatelessWidget {
+  final ProfitStats profit;
+  const ProductProfitCard({super.key, required this.profit});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final known = profit.products.where((p) => p.known).toList();
+    final unknown = profit.products.where((p) => !p.known).toList();
+    final maxProfit = known.fold(0.0, (a, p) => math.max(a, p.profit));
+    return PanCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _CardTitle(
+            'Lo que te deja cada pan',
+            subtitle: 'Lo cobrado menos sus insumos (también los de las piezas regaladas)',
+          ),
+          for (final p in known)
+            _BarRow(
+              leading: Text(productArt(p.name).$1, style: const TextStyle(fontSize: 20)),
+              title: p.name,
+              value: money(p.profit),
+              valueNote: p.profitPerPiece == null
+                  ? null
+                  : '${moneyCents(p.profitPerPiece!)} ${p.extra ? 'c/u' : 'por pieza'}',
+              subtitle: 'Cobraste ${money(p.money)} · insumos ${money(p.cost)}',
+              fraction: maxProfit <= 0 ? 0 : math.max(0, p.profit) / maxProfit,
+              color: SalesColors.ganancia,
+            ),
+          if (unknown.isNotEmpty) ...[
+            const Divider(height: 18),
+            Text(
+              'Sin costo todavía: ${unknown.map((p) => p.name).join(', ')}.',
+              style: theme.textTheme.bodySmall,
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(onPressed: () => openCosts(context), child: const Text('Poner costos')),
+            ),
           ],
         ],
       ),

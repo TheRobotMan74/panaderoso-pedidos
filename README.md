@@ -180,6 +180,22 @@ Panel → **Demanda** → tarjeta "Ventas de esta semana" (arriba) → pantalla 
 - Lee `orders`, `marketSales` y `markets` completos (solo el dueño); no usa funciones ni reglas nuevas.
 - Código: `lib/logic/sales.dart` (las cuentas) y `lib/ui/owner/sales_page.dart`.
 
+### Ganancia real
+
+En Ventas, la tarjeta **Ganancia real**: lo vendido menos los insumos y la gasolina del reparto.
+
+- El costo de cada pan (y del café del mercadito) se pone en **Ventas → alcancía** (arriba a la derecha)
+  o en **Ajustes → Costos y ganancia**. Se escribe directo o se saca con la calculadora de receta
+  (lo que compras, lo que usas en una tanda y cuántas piezas salen).
+- Los insumos de las piezas regaladas (lealtad, bienvenida) también se restan.
+- Cada costo guarda desde qué día cuenta: si cambias un costo, lo vendido antes se queda con el de antes
+  (o "Para todo", para corregir un error).
+- Gasolina (se puede apagar): la ruta más corta de cada reparto desde el punto de salida (y de regreso si
+  así está en Ajustes), en línea recta × 1.3, por el precio por km (vacío = el del envío). Es aproximada.
+- Panes sin costo no se restan y se avisa. Tarjeta "Lo que te deja cada pan" con la ganancia por pan.
+- Datos en `config/costos` (solo el dueño lo puede leer; ver `firestore.rules`).
+  Código: `lib/logic/costs.dart` y `lib/ui/owner/costs_page.dart`.
+
 ## Costo de envío
 
 `lib/logic/shipping.dart`: km de ida × precio por km ($2.80, gasolina del Aveo) × porcentaje
