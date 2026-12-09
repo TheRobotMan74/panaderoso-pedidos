@@ -389,7 +389,7 @@ void main() {
   group('envío por distancia (igual que el servidor)', () {
     const r = ShippingRules(enabled: true);
     int fee(double lat, double lng, int p) =>
-        r.feeForTrip(baseLat: 19.70, baseLng: -101.19, homeLat: lat, homeLng: lng, pieces: p);
+        r.feeForTrip(baseLat: 19.70, baseLng: -101.19, homeLat: lat, homeLng: lng, items: _chocolatines(p));
     test('mismos resultados que costoEnvio de functions/index.js', () {
       expect(fee(19.75, -101.15, 1), 30);
       expect(fee(19.75, -101.15, 3), 10);
@@ -398,13 +398,15 @@ void main() {
       expect(fee(19.8, -101.3, 1), 60);
     });
     test('sin punto de salida o sin casa: gratis', () {
-      expect(r.feeForTrip(baseLat: null, baseLng: null, homeLat: 19.75, homeLng: -101.15, pieces: 1), 0);
-      expect(r.feeForTrip(baseLat: 19.7, baseLng: -101.19, homeLat: null, homeLng: null, pieces: 1), 0);
+      expect(
+          r.feeForTrip(baseLat: null, baseLng: null, homeLat: 19.75, homeLng: -101.15, items: _chocolatines(1)), 0);
+      expect(
+          r.feeForTrip(baseLat: 19.7, baseLng: -101.19, homeLat: null, homeLng: null, items: _chocolatines(1)), 0);
     });
     test('apagado: gratis', () {
       expect(
           const ShippingRules().feeForTrip(
-              baseLat: 19.70, baseLng: -101.19, homeLat: 19.75, homeLng: -101.15, pieces: 1),
+              baseLat: 19.70, baseLng: -101.19, homeLat: 19.75, homeLng: -101.15, items: _chocolatines(1)),
           0);
     });
     test('roadFactor se guarda y se lee', () {
@@ -448,7 +450,7 @@ void main() {
     test('mismos resultados que costoEnvio de functions/index.js con reglas editadas', () {
       // Punto de salida en Guadalupe y una casa a ≈ 7.6 km en línea recta.
       int fee(ShippingRules r, int p) =>
-          r.feeForTrip(baseLat: 25.66, baseLng: -100.2, homeLat: 25.6886, homeLng: -100.1296, pieces: p);
+          r.feeForTrip(baseLat: 25.66, baseLng: -100.2, homeLat: 25.6886, homeLng: -100.1296, items: _chocolatines(p));
       final editado = base.withSimpleTiers(smallShare: 0.5, freeFrom: 12);
       final nuncaGratis = base.withSimpleTiers(smallShare: 0.25, freeFrom: null);
       expect([1, 4, 11, 12, 30].map((p) => fee(editado, p)).toList(), [45, 25, 25, 0, 0]);
@@ -472,3 +474,7 @@ void main() {
     });
   });
 }
+
+/// [n] chocolatines (cuentan para el envío).
+List<OrderItem> _chocolatines(int n) =>
+    n <= 0 ? const [] : [OrderItem(productId: 'choco', name: 'Chocolatín', price: 45, qty: n)];

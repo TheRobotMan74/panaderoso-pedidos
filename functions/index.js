@@ -294,15 +294,56 @@ async function avisarCliente(uid, title, body, extra = {}) {
 }
 
 // Distancia en metros, en línea recta (haversine). Igual que lib/logic/geo.dart.
-// Costo de envío: igual que ShippingRules.feeForTrip en lib/logic/shipping.dart.
+// Piezas que cuentan para el envío (el % que paga, el envío gratis, el pedido mínimo
+// lejos y el descuento de pedido grande). Igual que ShippingRules.countedPieces en
+// lib/logic/shipping.dart: los panes de shipping.countProductIds o, si no eligió
+// ninguno, chocolatín y croissants. Las donas y mantecadas no; los regalados tampoco.
+function cuentaParaEnvio(config, item) {
+  const ids = Array.isArray((config.shipping || {}).countProductIds)
+    ? config.shipping.countProductIds.filter((x) => typeof x === 'string' && x) : [];
+  return ids.length ? ids.includes(item.productId) : /chocolat|croissant|cuernito/.test(sinAcentos(item.name));
+}
+
+function piezasEnvio(config, items) {
+  let n = 0;
+  for (const it of items || []) {
+    if (it.regalo || !(Number(it.qty) > 0)) continue;
+    if (cuentaParaEnvio(config, it)) n += Number(it.qty) || 0;
+  }
+  return n;
+}
+
+// Nombres de los panes del pedido que no cuentan ("Donas").
+function nombresQueNoCuentan(config, items) {
+  const out = [];
+  for (const it of items || []) {
+    if (it.regalo || !(Number(it.qty) > 0) || cuentaParaEnvio(config, it)) continue;
+    if (!out.includes(it.name)) out.push(it.name);
+  }
+  return out;
+}
+
+// "Donas no cuentan", "Donas y Mantecadas no cuentan". Igual que notCountedPhrase en Dart.
+function noCuentan(nombres) {
+  const lista = nombres.length === 1 ? nombres[0]
+    : `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`;
+  const plural = nombres.length > 1 || sinAcentos(nombres[0]).trim().endsWith('s');
+  return `${lista} no ${plural ? 'cuentan' : 'cuenta'}`;
+}
+
+// Costo de envío: igual que ShippingRules.quoteFor / feeForTrip en lib/logic/shipping.dart.
 // km de ida (línea recta × roadFactor) × precio por km × parte que paga el cliente
-// según piezas, redondeado hacia arriba a múltiplos de roundTo. 0 si está apagado
-// o falta el punto de salida o la casa.
+// según piezas (solo las que cuentan, ver piezasEnvio), más el cobro extra por vivir
+// lejos: desde shipping.farFromKm, shipping.farPerKm por cada km de más (aunque sean
+// 6 piezas o más; desde farBigPieces piezas se multiplica por farBigShare). Todo
+// redondeado hacia arriba a múltiplos de roundTo. 0 si está apagado o falta el
+// punto de salida o la casa. Un pedido de puras donas (0 piezas que cuentan) paga
+// como 1 pieza.
 function costoEnvio(config, lat, lng, piezas) {
   const r = config.shipping || {};
   const baseLat = config.baseLat;
   const baseLng = config.baseLng;
-  if (r.enabled !== true || piezas <= 0) return 0;
+  if (r.enabled !== true || piezas < 0) return 0;
   if (typeof baseLat !== 'number' || typeof baseLng !== 'number' || lat === null || lng === null) return 0;
   const porKm = typeof r.pricePerKm === 'number' ? r.pricePerKm : 2.8;
   const factor = typeof r.roadFactor === 'number' ? r.roadFactor : 1.3;
@@ -313,7 +354,17 @@ function costoEnvio(config, lat, lng, piezas) {
   let parte = 1;
   for (const t of rangos) if (piezas >= t.minPieces) parte = t.customerShare;
   const km = distanciaMetros(baseLat, baseLng, lat, lng) / 1000 * factor;
-  const bruto = km * porKm * parte;
+  if (!(km > 0)) return 0;
+  const normal = Math.max(0, km * porKm * parte);
+  let lejos = 0;
+  const desde = r.farFromKm;
+  const porKmExtra = typeof r.farPerKm === 'number' ? r.farPerKm : 0;
+  if (typeof desde === 'number' && porKmExtra > 0 && km > desde) {
+    const grande = typeof r.farBigPieces === 'number' && r.farBigPieces > 0 && piezas >= r.farBigPieces;
+    const parteGrande = typeof r.farBigShare === 'number' ? Math.min(1, Math.max(0, r.farBigShare)) : 0.5;
+    lejos = Math.max(0, (km - desde) * porKmExtra * (grande ? parteGrande : 1));
+  }
+  const bruto = normal + lejos;
   if (!(bruto > 0)) return 0;
   return Math.min(10000, Math.ceil((bruto - 1e-9) / redondeo) * redondeo);
 }
@@ -323,8 +374,9 @@ function costoEnvio(config, lat, lng, piezas) {
 // (la casa queda más lejos de shipping.maxKm, o está a shipping.minPiecesFromKm o
 // más y trae menos de shipping.minPieces piezas), o null si sí se puede. Aplica
 // aunque el cobro de envío esté apagado. Sin punto de salida o sin la casa en el
-// mapa no se puede medir y no se detiene el pedido.
-function limiteEnvio(config, lat, lng, piezas) {
+// mapa no se puede medir y no se detiene el pedido. [piezas] son las que cuentan
+// (piezasEnvio) y [sinContar] los nombres de los panes que no cuentan.
+function limiteEnvio(config, lat, lng, piezas, sinContar = []) {
   const r = config.shipping || {};
   const baseLat = config.baseLat;
   const baseLng = config.baseLng;
@@ -343,7 +395,8 @@ function limiteEnvio(config, lat, lng, piezas) {
   const minimo = typeof r.minPieces === 'number' ? Math.round(r.minPieces) : 0;
   if (typeof desde === 'number' && minimo > 1 && km >= desde - 1e-9 && piezas < minimo) {
     const faltan = minimo - piezas;
-    const te = `Te falta${faltan === 1 ? '' : 'n'} ${faltan}.`;
+    const te = `Te falta${faltan === 1 ? '' : 'n'} ${faltan}.`
+      + (sinContar.length ? ` ${noCuentan(sinContar)} para el mínimo.` : '');
     return desde <= 0
       ? `El pedido mínimo a domicilio es de ${minimo} piezas. ${te}`
       : `Tu dirección queda a ≈ ${kmTexto(km)}. Desde ${kmTexto(desde)}, el pedido mínimo es de ${minimo} piezas. ${te}`;
@@ -763,14 +816,17 @@ async function crearPedido(uid, d, opts = {}) {
       used[key] = (used[key] || 0) + qty;
     }
 
-    // Piezas compradas: las que pagan, cuentan para el envío y para la tarjeta.
+    // Piezas compradas: las que pagan (la tarjeta de lealtad y la bienvenida las usan).
     const pagadas = items.reduce((s, i) => s + i.qty, 0);
+    // Para el envío solo cuentan algunos panes (normalmente chocolatín y croissants).
+    const paraEnvio = piezasEnvio(config, items);
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
     // Muy lejos o muy poquito para lo lejos que está (Ajustes → Envío). La app ya
     // se lo enseña antes de pedir; esto es por si trae una versión vieja.
-    const fueraDeZona = punto ? null : limiteEnvio(config, lat, lng, pagadas);
+    const fueraDeZona = punto ? null
+      : limiteEnvio(config, lat, lng, paraEnvio, nombresQueNoCuentan(config, items));
     if (fueraDeZona) throw new HttpsError('failed-precondition', fueraDeZona);
-    const shippingFee = punto ? 0 : costoEnvio(config, lat, lng, pagadas);
+    const shippingFee = punto ? 0 : costoEnvio(config, lat, lng, paraEnvio);
     // Lo que el cliente vio en su pantalla. Si no es lo mismo (por ejemplo, cambiaste
     // el precio por km mientras pedía), no se hace el pedido: la app le enseña el
     // envío nuevo y él decide. Así nunca se cobra algo distinto a lo que vio.
@@ -1009,13 +1065,13 @@ exports.cambiarDireccion = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (
     const saldoRef = db.collection('saldos').doc(uid);
     const saldoDoc = conSaldo ? await tx.get(saldoRef) : null;
 
-    const pagadas = typeof o.lealtadPiezas === 'number' ? o.lealtadPiezas
-      : items.filter((it) => !it.regalo).reduce((s, it) => s + (Number(it.qty) || 0), 0);
+    // Para el envío solo cuentan algunos panes (igual que al pedir).
+    const paraEnvio = piezasEnvio(config, items);
     const subtotal = items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
     // La nueva dirección también tiene que quedar dentro de la zona de reparto.
-    const fueraDeZona = limiteEnvio(config, lat, lng, pagadas);
+    const fueraDeZona = limiteEnvio(config, lat, lng, paraEnvio, nombresQueNoCuentan(config, items));
     if (fueraDeZona) throw new HttpsError('failed-precondition', fueraDeZona);
-    const fee = costoEnvio(config, lat, lng, pagadas);
+    const fee = costoEnvio(config, lat, lng, paraEnvio);
 
     if (promo && promo.exists && promo.get('bienvenida.orderId') === orderRef.id) {
       // La nueva dirección también queda como "ya recibió bienvenida".
