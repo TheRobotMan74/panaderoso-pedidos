@@ -413,8 +413,12 @@ class _DayRequestSheetState extends State<DayRequestSheet> {
             homeLat: dest != null ? dest.lat : u.lat,
             homeLng: dest != null ? dest.lng : u.lng,
           );
-    final fee = km == null || !cfg!.shipping.enabled ? 0 : cfg.shipping.feeFor(km: km, pieces: pieces);
-    final limit = km == null || pieces == 0 ? null : cfg!.shipping.limitFor(km: km, pieces: pieces);
+    // Para el envío solo cuentan algunos panes (normalmente chocolatín y croissants).
+    final items = _cart.items;
+    final fee = km == null || pieces == 0 || !cfg!.shipping.enabled
+        ? 0
+        : cfg.shipping.feeFor(km: km, pieces: cfg.shipping.countedPieces(items));
+    final limit = km == null || pieces == 0 ? null : cfg!.shipping.limitForItems(km: km, items: items);
     final total = _cart.subtotal + fee;
 
     final String? hint;
