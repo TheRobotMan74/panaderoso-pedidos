@@ -937,13 +937,19 @@ class _OpenDaysSheetState extends State<_OpenDaysSheet> {
     }
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    // ¿Algún cliente había pedido estos días? Se les ofrece avisar.
+    // ¿Algún cliente había pedido estos días? Se le pregunta si se hacen sus pedidos.
     final opened = _dates;
     final waiting =
         toNotify(await Repo.instance.allDayRequests().first.catchError((_) => <DayRequest>[]), opened);
     if (!mounted) return;
-    final note = await notifyRequesters(context, opened, waiting);
-    if (note != null) messenger.showSnackBar(SnackBar(content: Text(note)));
+    if (waiting.isEmpty) {
+      messenger.showSnackBar(SnackBar(
+          content: Text(opened.length == 1
+              ? 'Listo, abriste el ${dayLabel(opened.first)}.'
+              : 'Listo, abriste los días.')));
+    } else {
+      await acceptRequestedDays(context, opened, waiting);
+    }
     if (mounted) Navigator.pop(context);
   }
 

@@ -50,6 +50,59 @@ class Cart extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Lo mismo que lleva [other] (con sus sabores).
+  void copyFrom(Cart other) {
+    _qty
+      ..clear()
+      ..addAll(other._qty);
+    _products
+      ..clear()
+      ..addAll(other._products);
+    _flavors
+      ..clear()
+      ..addAll({
+        for (final e in other._flavors.entries) e.key: {...e.value}
+      });
+    notifyListeners();
+  }
+
+  /// Llena el carrito con [items] (por ejemplo, lo que dejó listo al pedir otro
+  /// día), ya con los panes del menú. Se saltan los que ya no están o están
+  /// agotados, y los sabores que el dueño quitó. Regresa cuántos panes se pusieron.
+  int fillFrom(Iterable<OrderItem> items, Iterable<Product> products) {
+    _qty.clear();
+    _products.clear();
+    _flavors.clear();
+    final byId = {
+      for (final p in products)
+        if (p.available) p.id: p
+    };
+    for (final i in items) {
+      final p = byId[i.productId];
+      if (p == null || i.qty <= 0 || i.isGift) continue;
+      if (!p.hasFlavors) {
+        _qty[p.id] = (_qty[p.id] ?? 0) + i.qty;
+        _products[p.id] = p;
+        continue;
+      }
+      // Pan con sabores: solo los que todavía hay. Si no traía sabores y solo hay uno, va ese.
+      final picked = {
+        for (final e in (i.flavors ?? const <String, int>{}).entries)
+          if (e.value > 0 && p.flavors.contains(e.key)) e.key: e.value,
+      };
+      if (picked.isEmpty && p.flavors.length == 1) picked[p.flavors.first] = i.qty;
+      if (picked.isEmpty) continue;
+      final f = _flavors.putIfAbsent(p.id, () => {});
+      for (final e in picked.entries) {
+        f[e.key] = (f[e.key] ?? 0) + e.value;
+      }
+      _qty[p.id] = f.values.fold(0, (a, b) => a + b);
+      _products[p.id] = p;
+    }
+    notifyListeners();
+    return _qty.length;
+  }
+
   bool get isEmpty => _qty.isEmpty;
   int get pieces => _qty.values.fold(0, (a, b) => a + b);
 

@@ -829,6 +829,82 @@ DateTime? _toDate(Object? v) {
 /// Un cliente sugiere un día y una hora aproximada para que se abra entrega
 /// (cuando no hay días abiertos o ninguno le acomoda). Una por cliente por día:
 /// el id es `<uid>_<fecha>`, así que si la vuelve a mandar se actualiza.
+/// En qué quedó un día que pidió el cliente. Lo pone el servidor cuando el dueño
+/// contesta (functions/index.js → responderDiaPedido).
+enum DayRequestState {
+  /// Todavía no le contestan.
+  esperando,
+
+  /// El dueño abrió el día y su pedido se hizo solo ([DayRequest.orderId]).
+  pedido,
+
+  /// El dueño dijo que ese día no habrá pan.
+  rechazada,
+
+  /// Abrieron el día pero su pedido no se pudo hacer solo ([DayRequest.reason]).
+  fallo,
+}
+
+/// Lo que el cliente deja listo al pedir un día que no está abierto: con esto su
+/// pedido se hace solo si el dueño abre ese día (campo "pedido").
+class DayRequestOrder {
+  /// El pan, con sus sabores. Nombre y precio son los de cuando lo pidió (para
+  /// enseñarle un total aproximado); el servidor usa los del menú al hacer el pedido.
+  final List<OrderItem> items;
+  final PaymentMethod payment;
+
+  /// La dirección que eligió (vacía si es en un punto de entrega).
+  final String addressId;
+  final String address;
+  final String addressNotes;
+  final double? lat;
+  final double? lng;
+
+  const DayRequestOrder({
+    required this.items,
+    this.payment = PaymentMethod.transferencia,
+    this.addressId = '',
+    this.address = '',
+    this.addressNotes = '',
+    this.lat,
+    this.lng,
+  });
+
+  int get pieces => items.fold(0, (a, i) => a + i.qty);
+
+  /// El pan a los precios de cuando lo pidió.
+  double get subtotal => items.fold(0.0, (a, i) => a + i.total);
+
+  static DayRequestOrder? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final m = Map<String, dynamic>.from(raw);
+    final items = [
+      for (final i in (m['items'] as List? ?? const []))
+        if (i is Map) OrderItem.fromMap(Map<String, dynamic>.from(i)),
+    ];
+    if (items.isEmpty) return null;
+    return DayRequestOrder(
+      items: items,
+      payment: m['paymentMethod'] == 'efectivo' ? PaymentMethod.efectivo : PaymentMethod.transferencia,
+      addressId: m['addressId'] as String? ?? '',
+      address: m['address'] as String? ?? '',
+      addressNotes: m['addressNotes'] as String? ?? '',
+      lat: (m['lat'] as num?)?.toDouble(),
+      lng: (m['lng'] as num?)?.toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'items': items.map((i) => i.toMap()).toList(),
+        'paymentMethod': payment.name,
+        'addressId': addressId,
+        'address': address,
+        'addressNotes': addressNotes,
+        'lat': lat,
+        'lng': lng,
+      };
+}
+
 class DayRequest {
   final String id;
   final String customerId;
@@ -849,8 +925,21 @@ class DayRequest {
   final DateTime? createdAt;
   final bool seen;
 
-  /// El dueño ya le avisó que abrió ese día.
+  /// El dueño ya le avisó que abrió ese día (o ya le contestó).
   final bool notified;
+
+  /// Lo que dejó listo para que su pedido se haga solo. Null = solo sugirió (versión
+  /// vieja de la app): cuando abran el día le llega aviso y él pide.
+  final DayRequestOrder? order;
+
+  /// En qué quedó (lo pone el servidor).
+  final DayRequestState state;
+
+  /// El pedido que se hizo solo (con [state] = pedido).
+  final String? orderId;
+
+  /// Por qué no se pudo hacer su pedido (con [state] = fallo).
+  final String reason;
 
   const DayRequest({
     required this.id,
@@ -864,11 +953,21 @@ class DayRequest {
     this.createdAt,
     this.seen = false,
     this.notified = false,
+    this.order,
+    this.state = DayRequestState.esperando,
+    this.orderId,
+    this.reason = '',
   });
 
   static String idFor(String uid, String date) => '${uid}_$date';
 
   int get pieces => items.values.fold(0, (a, b) => a + b);
+
+  /// Ya le contestaron (pedido hecho, no habrá pan o no se pudo).
+  bool get answered => state != DayRequestState.esperando;
+
+  /// Su pedido se hace solo cuando el dueño dice que sí (y todavía no le contestan).
+  bool get autoOrder => order != null && !answered;
 
   factory DayRequest.fromMap(String id, Map<String, dynamic> m) => DayRequest(
         id: id,
@@ -882,9 +981,19 @@ class DayRequest {
         createdAt: _toDate(m['createdAt']),
         seen: m['seen'] as bool? ?? false,
         notified: m['notified'] as bool? ?? false,
+        order: DayRequestOrder.fromMap(m['pedido']),
+        state: switch (m['estado']) {
+          'pedido' => DayRequestState.pedido,
+          'rechazada' => DayRequestState.rechazada,
+          'fallo' => DayRequestState.fallo,
+          _ => DayRequestState.esperando,
+        },
+        orderId: m['orderId'] as String?,
+        reason: m['motivo'] as String? ?? '',
       );
 
-  /// Lo que guarda el cliente (createdAt lo pone el servidor).
+  /// Lo que guarda el cliente (createdAt lo pone el servidor; estado, orderId y
+  /// motivo también, al contestar el dueño).
   Map<String, dynamic> toMap() => {
         'customerId': customerId,
         'customerName': customerName,
@@ -895,6 +1004,7 @@ class DayRequest {
         'note': note,
         'seen': false,
         'notified': false,
+        if (order != null) 'pedido': order!.toMap(),
       };
 }
 

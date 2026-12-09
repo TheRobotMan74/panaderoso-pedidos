@@ -203,7 +203,7 @@ class DayRequestsList extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
             child: Text(
-              '$people ${people == 1 ? 'cliente sugirió' : 'clientes sugirieron'} '
+              '$people ${people == 1 ? 'cliente pidió' : 'clientes pidieron'} '
               '${open.length} ${open.length == 1 ? 'día' : 'días'}. '
               'Los más pedidos tienen la barra más llena. '
               'Para quitar uno de la lista, deslízalo o toca la ✕.',
@@ -386,8 +386,9 @@ class RequestedDayCard extends StatelessWidget {
   /// Si ya lo abriste y si ya les avisaste.
   final RequestStatus status;
 
-  /// Quiénes ya hicieron su pedido para ese día (null = todavía no se sabe).
-  /// Una sugerencia no es pedido: al avisarles, cada quien pide desde su app.
+  /// Quiénes ya tienen pedido para ese día (null = todavía no se sabe). Los que
+  /// dejaron todo listo lo tienen en cuanto dices que sí; los de la versión vieja
+  /// (solo sugirieron) piden ellos desde su app.
   final Set<String>? ordered;
 
   /// Lo quitaste de la tarjeta amarilla de "Días de entrega".
@@ -413,10 +414,29 @@ class RequestedDayCard extends StatelessWidget {
     this.onHide,
   });
 
-  Future<void> _notify(BuildContext context) async {
-    final m = ScaffoldMessenger.of(context);
-    final sent = await notifyRequesters(context, [day.date], day.pending);
-    if (sent != null) m.showSnackBar(SnackBar(content: Text(sent)));
+  /// "Sí": ya abriste el día, se hacen sus pedidos.
+  Future<void> _accept(BuildContext context) => acceptRequestedDays(context, [day.date], day.pending);
+
+  /// "No": les llega el aviso de que ese día no habrá pan.
+  Future<void> _reject(BuildContext context) => rejectRequestedDay(context, day.date, day.pending);
+
+  /// En qué va cada quien (null = nada que decir).
+  static (String, Color)? _personStatus(DayRequest r, Set<String>? ordered) {
+    if (ordered != null && ordered.contains(r.customerId)) return ('🛍️ Ya tiene su pedido', Pan.salvia);
+    return switch (r.state) {
+      DayRequestState.pedido => ('🛍️ Su pedido ya quedó', Pan.salvia),
+      DayRequestState.rechazada => ('❌ Le avisaste que no habrá pan', Pan.terracota),
+      DayRequestState.fallo => (
+          '⚠️ No se pudo hacer solo${r.reason.isEmpty ? '' : ': ${r.reason}'} Ya le avisamos para que pida él.',
+          Pan.caramelo
+        ),
+      DayRequestState.esperando when r.order != null => (
+          '🧾 Ya eligió todo: su pedido se hace solo al decir que sí',
+          Pan.canela
+        ),
+      DayRequestState.esperando when ordered != null => ('⏳ Todavía no hace su pedido', Pan.caramelo),
+      DayRequestState.esperando => null,
+    };
   }
 
   @override
@@ -430,8 +450,12 @@ class RequestedDayCard extends StatelessWidget {
     final missing = [
       if (ordered != null)
         for (final r in g.requests)
-          if (!ordered.contains(r.customerId)) r.customerName.isEmpty ? 'Cliente' : r.customerName,
+          if (!ordered.contains(r.customerId) && r.state != DayRequestState.rechazada)
+            r.customerName.isEmpty ? 'Cliente' : r.customerName,
     ];
+    final autoCount = g.autoOrders.length;
+    final rejectedAll =
+        g.requests.isNotEmpty && g.requests.every((r) => r.state == DayRequestState.rechazada);
     return PanCard(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -536,17 +560,13 @@ class RequestedDayCard extends StatelessWidget {
                               if (r.note.isNotEmpty)
                                 Text('“${r.note}”',
                                     style: theme.textTheme.bodySmall!.copyWith(fontStyle: FontStyle.italic)),
-                              if (ordered != null)
+                              if (_personStatus(r, ordered) case (final text, final color))
                                 Padding(
                                   padding: const EdgeInsets.only(top: 2),
                                   child: Text(
-                                    ordered.contains(r.customerId)
-                                        ? '🛍️ Ya hizo su pedido'
-                                        : '⏳ Todavía no hace su pedido',
-                                    style: theme.textTheme.bodySmall!.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      color: ordered.contains(r.customerId) ? Pan.salvia : Pan.caramelo,
-                                    ),
+                                    text,
+                                    style: theme.textTheme.bodySmall!
+                                        .copyWith(fontWeight: FontWeight.w800, color: color),
                                   ),
                                 ),
                             ],
@@ -572,18 +592,38 @@ class RequestedDayCard extends StatelessWidget {
             ),
           ),
           switch (status) {
-            RequestStatus.porAbrir => Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
+            RequestStatus.porAbrir => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FilledButton.icon(
-                    onPressed: onOpen,
-                    icon: const Icon(Icons.event_available_rounded),
-                    label: const Text('Abrir este día'),
+                  if (autoCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        autoCount == pending
+                            ? '🧾 Ya eligieron todo: al abrir este día, sus pedidos se hacen solos.'
+                            : '🧾 $autoCount de $pending ya eligieron todo: al abrir el día, '
+                                'sus pedidos se hacen solos.',
+                        style: theme.textTheme.bodySmall!
+                            .copyWith(color: Pan.canela, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: onOpen,
+                        icon: const Icon(Icons.event_available_rounded),
+                        label: const Text('Sí, abrir este día'),
+                      ),
+                      TextButton(
+                        onPressed: () => _reject(context),
+                        style: TextButton.styleFrom(foregroundColor: Pan.terracota),
+                        child: const Text('No habrá pan ese día'),
+                      ),
+                    ],
                   ),
-                  if (!dismissed && onDismiss != null)
-                    TextButton(onPressed: onDismiss, child: const Text('No lo voy a abrir')),
                 ],
               ),
             RequestStatus.faltaAvisar => Wrap(
@@ -591,29 +631,38 @@ class RequestedDayCard extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () => _notify(context),
-                    icon: const Icon(Icons.notifications_active_rounded),
-                    label: Text('Avisarles que ya está abierto ($pending)'),
+                  FilledButton.icon(
+                    onPressed: () => _accept(context),
+                    icon:
+                        Icon(autoCount > 0 ? Icons.shopping_bag_rounded : Icons.notifications_active_rounded),
+                    label: Text(autoCount > 0
+                        ? 'Hacer sus pedidos ($pending)'
+                        : 'Avisarles que ya está abierto ($pending)'),
                   ),
-                  if (!dismissed && onDismiss != null)
-                    TextButton(onPressed: onDismiss, child: const Text('No les voy a avisar')),
+                  TextButton(
+                    onPressed: () => _reject(context),
+                    style: TextButton.styleFrom(foregroundColor: Pan.terracota),
+                    child: const Text('Decirles que no'),
+                  ),
                 ],
               ),
             RequestStatus.atendido => Text(
-                pending == 0 ? '✅ Ya les avisaste.' : '✅ Ya abriste este día.',
-                style: theme.textTheme.bodySmall!.copyWith(color: Pan.salvia),
+                rejectedAll
+                    ? '❌ Les avisaste que ese día no habrá pan.'
+                    : pending == 0
+                        ? '✅ Ya les contestaste.'
+                        : '✅ Ya abriste este día.',
+                style: theme.textTheme.bodySmall!.copyWith(color: rejectedAll ? Pan.terracota : Pan.salvia),
               ),
           },
-          // Una sugerencia no es pedido: quién falta de pedir, sin abrir "Quiénes".
-          if (ordered != null && g.customers > 0) ...[
+          // Quién ya tiene pedido y quién no, sin abrir "Quiénes".
+          if (ordered != null && g.customers > 0 && !rejectedAll) ...[
             const SizedBox(height: 4),
             Text(
               missing.isEmpty
-                  ? (g.customers == 1 ? '🛍️ Ya hizo su pedido.' : '🛍️ Todos ya hicieron su pedido.')
-                  : '⏳ Todavía no ${missing.length == 1 ? 'pide' : 'piden'}'
-                      '${g.customers == 1 ? '' : ' (${missing.length} de ${g.customers})'}: ${missing.join(', ')}. '
-                      'La sugerencia no es pedido: cada quien lo confirma en su app.',
+                  ? (g.customers == 1 ? '🛍️ Ya tiene su pedido.' : '🛍️ Todos ya tienen su pedido.')
+                  : '⏳ Todavía sin pedido'
+                      '${g.customers == 1 ? '' : ' (${missing.length} de ${g.customers})'}: ${missing.join(', ')}.',
               style: theme.textTheme.bodySmall!.copyWith(
                 fontWeight: FontWeight.w700,
                 color: missing.isEmpty ? Pan.salvia : Pan.caramelo,
@@ -638,60 +687,187 @@ class RequestedDayCard extends StatelessWidget {
   }
 }
 
-/// Pregunta si se les avisa a quienes pidieron estos días y les manda el aviso.
-/// Regresa el texto para el aviso de abajo (null si dijo que no).
-Future<String?> notifyRequesters(BuildContext context, List<String> dates, List<DayRequest> requests) async {
-  if (requests.isEmpty) return null;
+/// "Sí" a los que pidieron [dates] (ya abriste esos días): pregunta, y a cada uno
+/// se le hace su pedido solo en el servidor (con el pan, la dirección y el pago
+/// que eligió) y le llega aviso. Los de la versión vieja de la app (solo sugerían)
+/// reciben el aviso de "ya puedes pedir". Al final enseña cómo quedó cada quien.
+Future<void> acceptRequestedDays(BuildContext context, List<String> dates, List<DayRequest> requests) async {
+  if (requests.isEmpty) return;
   final people = {for (final r in requests) r.customerId}.length;
+  final byDate = <String, List<DayRequest>>{};
+  for (final r in requests) {
+    byDate.putIfAbsent(r.date, () => []).add(r);
+  }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      return AlertDialog(
+        title: Text(byDate.length == 1
+            ? '${people == 1 ? '1 cliente pidió' : '$people clientes pidieron'} el ${dayLabel(byDate.keys.first)}'
+            : '$people clientes pidieron estos días'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Al decir que sí, a cada uno se le hace su pedido solo, con el pan, '
+                  'la dirección y el pago que eligió, y le llega aviso:'),
+              const SizedBox(height: 10),
+              for (final e in byDate.entries) ...[
+                if (byDate.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 2),
+                    child: Text(capitalize(dayLabel(e.key)), style: theme.textTheme.titleSmall),
+                  ),
+                for (final r in e.value)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      '• ${r.customerName.isEmpty ? 'Cliente' : r.customerName}: '
+                      '${r.order == null ? 'solo sugirió el día, le avisamos para que pida' : '${r.order!.pieces} ${r.order!.pieces == 1 ? 'pieza' : 'piezas'}${bandFor(r.band) == null ? '' : ' · ${bandFor(r.band)!.name.toLowerCase()}'}'}',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 10),
+              Text('Si el pan ya no alcanza para alguien, le avisamos para que pida él.',
+                  style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ahora no')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(requests.any((r) => r.order != null) ? 'Sí, hacer sus pedidos' : 'Sí, avisarles'),
+          ),
+        ],
+      );
+    },
+  );
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final answers = <DayAnswer>[];
+  try {
+    for (final date in byDate.keys) {
+      answers.add(await Repo.instance.answerDayRequests(date, yes: true));
+    }
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('No se pudo: $e')));
+    if (answers.isEmpty) return;
+  }
+  if (!context.mounted) return;
+  await showDayAnswer(context, answers);
+}
+
+/// "No" a los que pidieron [date]: pregunta y les manda el aviso de que ese día no habrá pan.
+Future<void> rejectRequestedDay(BuildContext context, String date, List<DayRequest> requests) async {
+  if (requests.isEmpty) return;
+  final people = {for (final r in requests) r.customerId}.length;
+  final (title, body) = noBreadMessage(dayLabel(date));
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text(people == 1
-          ? '1 cliente pidió ${dates.length == 1 ? 'este día' : 'estos días'}'
-          : '$people clientes pidieron ${dates.length == 1 ? 'este día' : 'estos días'}'),
+      title: Text('¿No habrá pan el ${dayLabel(date)}?'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('¿Les mando un aviso? Les va a llegar así:'),
+          Text(people == 1
+              ? 'Le avisamos a ${requests.first.customerName.isEmpty ? 'quien lo pidió' : requests.first.customerName}. Le llega así:'
+              : 'Les avisamos a los $people que lo pidieron. Les llega así:'),
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: Pan.crema, borderRadius: BorderRadius.circular(14)),
-            child: Text(openedDayMessage(dayLabel(requests.first.date))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(ctx).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                Text(body),
+              ],
+            ),
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ahora no')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Avisarles')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Pan.terracota),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Avisarles que no'),
+        ),
       ],
     ),
   );
-  if (ok != true) return null;
-  var sent = 0, off = 0;
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
   try {
-    // Un mensaje por día, cada uno con su fecha.
-    final byDate = <String, List<DayRequest>>{};
-    for (final r in requests) {
-      byDate.putIfAbsent(r.date, () => []).add(r);
-    }
-    for (final e in byDate.entries) {
-      final (s, o) = await Repo.instance.sendOwnerMessage(
-        openedDayMessage(dayLabel(e.key)),
-        customerIds: [for (final r in e.value) r.customerId],
-      );
-      sent += s;
-      off += o;
-      await Repo.instance.markDayRequests([for (final r in e.value) r.id], notified: true, seen: true);
-    }
+    final a = await Repo.instance.answerDayRequests(date, yes: false);
+    final n = a.rejected.length;
+    messenger.showSnackBar(SnackBar(
+      content: Text(n == 0
+          ? 'Ya no había nadie esperando ese día.'
+          : 'Listo, ${n == 1 ? 'le avisamos' : 'les avisamos a $n'} que el ${dayLabel(date)} no habrá pan.'
+              '${a.noPush > 0 ? ' A ${a.noPush} no le${a.noPush == 1 ? '' : 's'} llegó el aviso (lo ve${a.noPush == 1 ? '' : 'n'} al abrir la app).' : ''}'),
+    ));
   } catch (e) {
-    return 'No se pudo mandar el aviso: $e';
+    messenger.showSnackBar(SnackBar(content: Text('No se pudo: $e')));
   }
-  return off == 0
-      ? 'Listo, les llegó el aviso a $sent.'
-      : 'Les llegó a $sent. $off ${off == 1 ? 'no tiene' : 'no tienen'} avisos prendidos '
-          '(cuando abran la app lo ven en "Lo que has sugerido").';
+}
+
+/// Cómo quedó cada quien después de decir que sí.
+Future<void> showDayAnswer(BuildContext context, List<DayAnswer> answers) {
+  final done = [for (final a in answers) ...a.done];
+  final failed = [for (final a in answers) ...a.failed];
+  final told = [for (final a in answers) ...a.told];
+  final already = [for (final a in answers) ...a.already];
+  final noPush = answers.fold(0, (n, a) => n + a.noPush);
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      Widget line(String text, {Color? color}) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(text, style: theme.textTheme.bodyMedium!.copyWith(color: color)),
+          );
+      return AlertDialog(
+        title: Text(done.isNotEmpty ? '¡Listo! 🥐' : 'Listo'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (done.isEmpty && failed.isEmpty && told.isEmpty && already.isEmpty)
+                line('No había nadie esperando respuesta.'),
+              if (done.isNotEmpty)
+                line(
+                    '✅ ${done.length == 1 ? 'Pedido hecho' : '${done.length} pedidos hechos'}: ${done.join(', ')}. '
+                    'Ya les llegó el aviso.'),
+              for (final (name, why) in failed)
+                line(
+                    '⚠️ $name: no se pudo hacer solo. ${why.isEmpty ? '' : '$why '}Ya le avisamos para que lo pida él.',
+                    color: Pan.terracota),
+              if (told.isNotEmpty)
+                line(
+                    '📣 ${told.join(', ')}: solo había sugerido el día; le${told.length == 1 ? '' : 's'} avisamos '
+                    'para que pida${told.length == 1 ? '' : 'n'}.'),
+              if (already.isNotEmpty)
+                line('🛍️ ${already.join(', ')}: ya tenía${already.length == 1 ? '' : 'n'} pedido ese día.'),
+              if (noPush > 0)
+                line(
+                    '🔕 A $noPush no le${noPush == 1 ? '' : 's'} llegó el aviso (no tiene${noPush == 1 ? '' : 'n'} '
+                    'avisos prendidos); lo ve${noPush == 1 ? '' : 'n'} en la app.',
+                    color: Pan.canela),
+            ],
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Entendido'))],
+      );
+    },
+  );
 }
 
 class _Pill extends StatelessWidget {
@@ -850,15 +1026,18 @@ class _DayRequestsBannerState extends State<DayRequestsBanner> {
       lines = [
         'El más pedido: ${dayLabel(top.date)} '
             '(${top.customers} ${top.customers == 1 ? 'cliente' : 'clientes'})',
-        if (toTell.isNotEmpty) 'Falta avisar que abriste el ${dayLabel(toTell.first.date)}',
+        if (toTell.isNotEmpty) 'Falta contestar el ${dayLabel(toTell.first.date)} (ya lo abriste)',
       ];
     } else {
       final people = {
         for (final g in toTell)
           for (final r in g.pending) r.customerId
       }.length;
-      title = 'Falta avisarle a $people ${people == 1 ? 'cliente' : 'clientes'}';
-      lines = ['Ya abriste el ${dayLabel(toTell.first.date)} y no saben'];
+      final auto = toTell.any((g) => g.autoOrders.isNotEmpty);
+      title = auto
+          ? 'Falta hacer el pedido de $people ${people == 1 ? 'cliente' : 'clientes'}'
+          : 'Falta avisarle a $people ${people == 1 ? 'cliente' : 'clientes'}';
+      lines = ['Ya abriste el ${dayLabel(toTell.first.date)}: toca para contestarles'];
     }
     return PanCard(
       margin: const EdgeInsets.only(top: 6, bottom: 6),
