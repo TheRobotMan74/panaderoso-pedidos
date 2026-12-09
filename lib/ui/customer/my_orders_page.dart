@@ -186,7 +186,7 @@ class _OrderCard extends StatelessWidget {
       baseLng: cfg.baseLng,
       homeLat: a.lat,
       homeLng: a.lng,
-      pieces: o.loyaltyPieces ?? o.paidPieces,
+      items: o.items,
     );
     if (limit != null) {
       await showDialog<void>(
@@ -213,7 +213,7 @@ class _OrderCard extends StatelessWidget {
             baseLng: cfg.baseLng,
             homeLat: a.lat,
             homeLng: a.lng,
-            pieces: o.loyaltyPieces ?? o.paidPieces,
+            items: o.items,
           );
     final diff = newFee - o.shippingFee;
     final ok = await showDialog<bool>(

@@ -314,10 +314,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
             homeLng: dest != null ? dest.lng : u.lng,
           );
     _km = cfg.shipping.enabled ? tripKm : null;
-    _fee = _km == null ? 0 : cfg.shipping.feeFor(km: _km!, pieces: cart.pieces);
+    // Para el envío solo cuentan algunos panes (normalmente chocolatín y croissants):
+    // 2 chocolatines + 4 donas cuentan como 2 piezas.
+    final counted = cfg.shipping.countedPieces(cart.items);
+    final notCounted = cfg.shipping.notCountedNames(cart.items);
+    final quote = _km == null || cart.isEmpty ? null : cfg.shipping.quoteFor(km: _km!, pieces: counted);
+    _fee = quote?.fee ?? 0;
     // Muy lejos, o muy poquito para lo lejos que está (Ajustes → Envío). El servidor
     // hace la misma revisión; aquí se ve antes de pedir, con qué puede hacer.
-    final limit = tripKm == null || cart.isEmpty ? null : cfg.shipping.limitFor(km: tripKm, pieces: cart.pieces);
+    final limit = tripKm == null || cart.isEmpty ? null : cfg.shipping.limitForItems(km: tripKm, items: cart.items);
     // La captura de la transferencia ya no es obligatoria para pedir: se puede subir
     // después desde Mis pedidos.
     final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty && limit == null;
@@ -353,6 +358,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
         ? cfg.promos.welcomeMinPieces - cart.pieces
         : 0;
     final freeFrom = cfg.shipping.enabled ? cfg.shipping.freeFromPieces() : null;
+    // "de chocolatín o croissant" (nada si todos los panes cuentan).
+    final ofWhat = cfg.shipping.allCount(products) ? '' : ' de ${cfg.shipping.countedWhat(products, or: true)}';
+    final missingForFree = freeFrom == null ? 0 : freeFrom - counted;
 
     String? hint;
     if (day == null) {
@@ -476,17 +484,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
                     ),
                   ],
                 ),
-                if (_fee > 0 && freeFrom != null && cart.pieces < freeFrom)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Con ${freeFrom - cart.pieces} pieza${freeFrom - cart.pieces == 1 ? '' : 's'} más, '
-                        'el envío es gratis 🎉',
-                        style: theme.textTheme.bodySmall?.copyWith(color: Pan.caramelo),
-                      ),
-                    ),
+                // Si le faltan piezas para llevarlo, eso se explica abajo (en Entregar en).
+                if (quote != null && _fee > 0 && limit == null)
+                  ShippingWhy(
+                    quote: quote,
+                    rules: cfg.shipping,
+                    notCounted: notCounted,
+                    notCountedPieces: cart.pieces - counted,
+                    countedWhat: cfg.shipping.countedWhat(products),
+                    ofWhat: ofWhat,
+                    missingForFree: missingForFree,
                   ),
                 if (credit > 0)
                   Padding(

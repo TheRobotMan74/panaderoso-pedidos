@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:panaderoso_pedidos/logic/shipping.dart';
+import 'package:panaderoso_pedidos/models.dart';
 import 'package:panaderoso_pedidos/ui/customer/delivery_limit_notice.dart';
 import 'package:panaderoso_pedidos/ui/owner/settings_page.dart' show DeliveryZoneSummary;
 import 'package:panaderoso_pedidos/ui/theme.dart';
@@ -24,7 +25,7 @@ void main() {
         baseLng: baseLng,
         homeLat: casa.$1,
         homeLng: casa.$2,
-        pieces: piezas,
+        items: [OrderItem(productId: 'cr', name: 'Croissant de pizza', price: 50, qty: piezas)],
       );
   final reglas = const ShippingRules(enabled: true, pricePerKm: 4)
       .withLimits(maxKm: 20, minPiecesFromKm: 10, minPieces: 6);
@@ -74,9 +75,10 @@ void main() {
     });
 
     test('sin punto de salida o sin la casa en el mapa: no se puede medir y pasa', () {
-      expect(reglas.limitForTrip(baseLat: null, baseLng: null, homeLat: 25.75, homeLng: -100.29, pieces: 1),
+      final uno = [const OrderItem(productId: 'cr', name: 'Croissant de pizza', price: 50, qty: 1)];
+      expect(reglas.limitForTrip(baseLat: null, baseLng: null, homeLat: 25.75, homeLng: -100.29, items: uno),
           isNull);
-      expect(reglas.limitForTrip(baseLat: baseLat, baseLng: baseLng, homeLat: null, homeLng: null, pieces: 1),
+      expect(reglas.limitForTrip(baseLat: baseLat, baseLng: baseLng, homeLat: null, homeLng: null, items: uno),
           isNull);
     });
 

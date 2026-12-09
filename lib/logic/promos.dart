@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../models.dart';
+import 'bread_kinds.dart';
 
 /// Promociones: tarjeta de lealtad y pan de bienvenida.
 ///
@@ -63,14 +64,6 @@ class PromoRules {
       };
 }
 
-String _plain(String s) => s
-    .toLowerCase()
-    .replaceAll(RegExp('[áà]'), 'a')
-    .replaceAll(RegExp('[éè]'), 'e')
-    .replaceAll(RegExp('[íì]'), 'i')
-    .replaceAll(RegExp('[óò]'), 'o')
-    .replaceAll(RegExp('[úùü]'), 'u');
-
 /// El pan que se regala: el que eligió el dueño o, si no eligió, el chocolatín.
 /// Null si no existe o no está disponible (entonces no se regala nada).
 Product? giftProduct(PromoRules r, List<Product> products) {
@@ -78,16 +71,13 @@ Product? giftProduct(PromoRules r, List<Product> products) {
   if (r.giftProductId.isNotEmpty) {
     p = products.where((x) => x.id == r.giftProductId).firstOrNull;
   } else {
-    p = products.where((x) => _plain(x.name).contains('chocolat')).firstOrNull;
+    p = products.where((x) => plainName(x.name).contains('chocolat')).firstOrNull;
   }
   return p != null && p.available ? p : null;
 }
 
 /// Lo normal: suman el chocolatín y los croissants (jamón y queso, pizza…). Las donas no.
-bool _countsByDefault(String name) {
-  final n = _plain(name);
-  return n.contains('chocolat') || n.contains('croissant') || n.contains('cuernito');
-}
+bool _countsByDefault(String name) => isChocolatinOrCroissant(name);
 
 /// true si este pan comprado suma a la tarjeta de lealtad (los regalados nunca suman).
 bool countsForLoyalty(PromoRules r, OrderItem i) =>

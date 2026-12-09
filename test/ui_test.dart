@@ -187,12 +187,15 @@ void main() {
     testWidgets('el ejemplo enseña lo que se cobra con las reglas escritas', (tester) async {
       const r = ShippingRules(enabled: true, pricePerKm: 4);
       await tester.pumpWidget(_app(const SizedBox(width: 360, child: ShippingExamples(rules: r))));
-      expect(find.text(r'A 5 km: 1 pieza $20 · 2 a 5 piezas $5 · 6 o más gratis'), findsOneWidget);
-      expect(find.text(r'A 10 km: 1 pieza $40 · 2 a 5 piezas $10 · 6 o más gratis'), findsOneWidget);
+      expect(ShippingExamples.columnsFor(r), [1, 4, 6]);
+      expect(find.text('4 piezas'), findsOneWidget);
+      expect([1, 4, 6].map((n) => ShippingExamples.cell(r, 5, n)).toList(), [r'$20', r'$5', 'gratis']);
+      expect([1, 4, 6].map((n) => ShippingExamples.cell(r, 10, n)).toList(), [r'$40', r'$10', 'gratis']);
+      expect(find.text(r'$40'), findsOneWidget);
 
       final mitad = r.withSimpleTiers(smallShare: 0.5, freeFrom: 12);
-      await tester.pumpWidget(_app(SizedBox(width: 360, child: ShippingExamples(rules: mitad))));
-      expect(find.text(r'A 10 km: 1 pieza $40 · 2 a 11 piezas $20 · 12 o más gratis'), findsOneWidget);
+      expect(ShippingExamples.columnsFor(mitad), [1, 4, 12]);
+      expect(ShippingExamples.cell(mitad, 10, 4), r'$20');
 
       await tester.pumpWidget(_app(const SizedBox(width: 360, child: ShippingExamples(rules: ShippingRules()))));
       expect(find.text('Así como está, todos tienen envío gratis.'), findsOneWidget);

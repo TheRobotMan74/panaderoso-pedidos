@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/promos.dart';
@@ -71,6 +73,29 @@ class _SettingsFormState extends State<_SettingsForm> {
     text: widget.initial.shipping.minPieces > 1 ? widget.initial.shipping.minPieces.toString() : '',
   )..addListener(_refresh);
 
+  /// Panes que cuentan como pieza para el envío. Vacío = chocolatín y croissants.
+  late Set<String> _shipIds = widget.initial.shipping.countProductIds.toSet();
+
+  /// Cobro extra para los que viven lejos: desde cuántos km (vacío = sin cobro extra).
+  late final _farFrom = TextEditingController(
+    text: widget.initial.shipping.hasFarCharge ? _kmText(widget.initial.shipping.farFromKm) : '',
+  )..addListener(_refresh);
+
+  /// Pesos por cada km de más.
+  late final _farPerKm = TextEditingController(
+    text: widget.initial.shipping.hasFarCharge ? _short(widget.initial.shipping.farPerKm) : '',
+  )..addListener(_refresh);
+
+  /// Pedido grande: desde cuántas piezas baja el cobro extra (vacío = nunca).
+  late final _farBig = TextEditingController(
+    text: widget.initial.shipping.farBigPieces > 0 ? widget.initial.shipping.farBigPieces.toString() : '',
+  )..addListener(_refresh);
+
+  /// Qué % del cobro extra paga un pedido grande.
+  late final _farBigPct = TextEditingController(
+    text: (widget.initial.shipping.farBigShare * 100).round().toString(),
+  )..addListener(_refresh);
+
   static String _kmText(double? km) => km == null ? '' : _short(km);
 
   static double? _kmOf(TextEditingController c) {
@@ -101,7 +126,23 @@ class _SettingsFormState extends State<_SettingsForm> {
           maxKm: _kmOf(_maxKm),
           minPiecesFromKm: _kmOf(_minFromKm),
           minPieces: (int.tryParse(_minPieces.text.trim()) ?? 0).clamp(0, 999),
+        )
+        .withCountedProducts(_shipIds)
+        .withFarCharge(
+          fromKm: _kmOf(_farFrom),
+          perKm: (double.tryParse(_farPerKm.text.replaceAll(',', '.').replaceAll(r'$', '').trim()) ?? 0)
+              .clamp(0, 500)
+              .toDouble(),
+          bigPieces: (int.tryParse(_farBig.text.trim()) ?? 0).clamp(0, 999),
+          bigShare: (int.tryParse(_farBigPct.text.trim().replaceAll('%', '')) ?? 50).clamp(0, 100) / 100,
         );
+  }
+
+  /// "≈ 14 min" de manejo para [km], con la velocidad promedio de Reparto.
+  String _minutesFor(double km) {
+    final speed = double.tryParse(_etaSpeed.text.replaceAll(',', '.')) ?? widget.initial.etaSpeedKmh;
+    if (speed <= 0) return '';
+    return '≈ ${(km / speed * 60).round()} min a ${_short(speed)} km/h';
   }
   late final _nearMeters = TextEditingController(text: widget.initial.nearAlertMeters.toString());
   late double? _baseLat = widget.initial.baseLat;
@@ -272,6 +313,121 @@ class _SettingsFormState extends State<_SettingsForm> {
                   labelText: 'Gratis desde',
                   suffixText: 'piezas',
                   helperText: 'Vacío = nunca gratis',
+                ),
+              ),
+            ),
+          ],
+        ),
+        StreamBuilder<List<Product>>(
+          stream: Repo.instance.products(),
+          builder: (context, snap) {
+            final products = snap.data ?? const <Product>[];
+            // Sin elegir nada = chocolatín y croissants; se ven marcados para que quede claro.
+            final auto = const ShippingRules().countedProducts(products).map((p) => p.id).toSet();
+            final shown = _shipIds.isEmpty ? auto : _shipIds;
+            return Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Panes que cuentan como pieza', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Para el % que pagan, el envío gratis y el pedido mínimo. Los que no marques '
+                    'no cuentan: 2 chocolatines + 4 donas = 2 piezas. Si quitas todos, vuelven a '
+                    'contar chocolatín y croissants.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in products)
+                        FilterChip(
+                          label: Text(p.name),
+                          selected: shown.contains(p.id),
+                          onSelected: (on) => setState(() {
+                            final next = {...shown};
+                            on ? next.add(p.id) : next.remove(p.id);
+                            // Si quedó igual que lo normal, se guarda vacío.
+                            _shipIds =
+                                next.length == auto.length && next.containsAll(auto) ? <String>{} : next;
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 22),
+        Text('Los que viven lejos', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 2),
+        Text(
+          'Desde cierta distancia se cobra un extra por cada km de más, aunque pidan 6 piezas o '
+          'más: la gasolina de ida y vuelta de esos km y tu tiempo. Se suma a lo de arriba.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _farFrom,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Cobro extra desde',
+                  hintText: 'ej. 6',
+                  suffixText: 'km',
+                  helperText: _kmOf(_farFrom) == null ? 'Vacío = sin cobro extra' : _minutesFor(_kmOf(_farFrom)!),
+                  helperMaxLines: 2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _farPerKm,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Por cada km de más',
+                  hintText: 'ej. 10',
+                  prefixText: r'$ ',
+                  helperText: 'Gasolina ida y vuelta ≈ ${money(shipping.pricePerKm * 2)} + tu tiempo',
+                  helperMaxLines: 2,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _farBig,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Pedido grande desde',
+                  hintText: 'ej. 12',
+                  suffixText: 'piezas',
+                  helperText: 'Vacío = sin descuento',
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _farBigPct,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Paga del extra',
+                  suffixText: '%',
+                  helperText: '50 = la mitad',
                 ),
               ),
             ),
@@ -608,22 +764,38 @@ String smallOrderLabel(int? freeFrom) {
   return '2 a ${freeFrom - 1} piezas';
 }
 
-/// Cuánto le sale el envío al cliente a 5 y a 10 km, con las reglas como están
-/// escritas (para ver el efecto antes de guardar).
+/// Cuánto le sale el envío al cliente a 5, 10, 15, 20 y 25 km según cuántas
+/// piezas (de las que cuentan) lleve, con las reglas como están escritas (para ver
+/// el efecto antes de guardar). Si a esa distancia no se lleva o le falta el
+/// pedido mínimo, también se ve.
 class ShippingExamples extends StatelessWidget {
   final ShippingRules rules;
   const ShippingExamples({super.key, required this.rules});
 
+  /// Las piezas que se enseñan: 1, un pedido chico, desde donde es gratis y un pedido grande.
+  static List<int> columnsFor(ShippingRules rules) {
+    final free = rules.freeFromPieces();
+    final small = free == null ? 4 : (free > 2 ? math.min(4, free - 1) : null);
+    final big = rules.hasFarCharge ? (rules.farBigPieces > 0 ? rules.farBigPieces : 12) : null;
+    return {1, ?small, ?free, ?big}.toList()..sort();
+  }
+
+  /// Lo que se ve en una casilla: "$60", "gratis", "mín. 6" o "no llega".
+  static String cell(ShippingRules rules, double km, int pieces) {
+    final limit = rules.limitFor(km: km, pieces: pieces);
+    if (limit is TooFar) return 'no llega';
+    if (limit is TooFew) return 'mín. ${limit.minPieces}';
+    final f = rules.feeFor(km: km, pieces: pieces);
+    return f == 0 ? 'gratis' : money(f);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final free = rules.freeFromPieces();
-    // Hay rango de "pedido chico" salvo que sea gratis desde 2.
-    final small = free == null || free > 2 ? 2 : null;
-    String fee(double km, int pieces) {
-      final f = rules.feeFor(km: km, pieces: pieces);
-      return f == 0 ? 'gratis' : money(f);
-    }
+    final cols = columnsFor(rules);
+    final small = theme.textTheme.bodySmall!;
+    final bold = small.copyWith(fontWeight: FontWeight.w800, color: Pan.cacao);
+    Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2), child: w);
 
     return Container(
       width: double.infinity,
@@ -633,30 +805,35 @@ class ShippingExamples extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
       ),
       child: !rules.enabled
-          ? Text('Así como está, todos tienen envío gratis.', style: theme.textTheme.bodySmall)
+          ? Text('Así como está, todos tienen envío gratis.', style: small)
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Así le sale al cliente', style: theme.textTheme.titleSmall),
                 const SizedBox(height: 6),
-                for (final km in const [5.0, 10.0])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Text(
-                      [
-                        'A ${km.toInt()} km: 1 pieza ${fee(km, 1)}',
-                        if (small != null) '${smallOrderLabel(free)} ${fee(km, small)}',
-                        if (free != null) '$free o más gratis',
-                      ].join(' · '),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                const SizedBox(height: 4),
+                Table(
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                  columnWidths: const {0: IntrinsicColumnWidth()},
+                  children: [
+                    TableRow(children: [
+                      pad(Text('Vive a', style: bold)),
+                      for (final n in cols)
+                        pad(Text('$n ${n == 1 ? 'pieza' : 'piezas'}', style: bold, textAlign: TextAlign.end)),
+                    ]),
+                    for (final km in const [5.0, 10.0, 15.0, 20.0, 25.0])
+                      TableRow(children: [
+                        pad(Text('${km.toInt()} km', style: bold)),
+                        for (final n in cols)
+                          pad(Text(cell(rules, km, n), style: small, textAlign: TextAlign.end)),
+                      ]),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 Text(
-                  'Los km son de camino: la app mide en línea recta y le suma '
-                  '${((rules.roadFactor - 1) * 100).round()}% por las vueltas. '
+                  'Piezas = solo los panes que cuentan. Los km son de camino: la app mide en línea '
+                  'recta y le suma ${((rules.roadFactor - 1) * 100).round()}% por las vueltas. '
                   'Se redondea hacia arriba, de \$${rules.roundTo} en \$${rules.roundTo}.',
-                  style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
+                  style: small.copyWith(color: Pan.canela),
                 ),
               ],
             ),

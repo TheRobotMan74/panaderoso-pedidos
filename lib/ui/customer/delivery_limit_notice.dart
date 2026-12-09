@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/shipping.dart';
+import '../format.dart' show money;
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -42,9 +43,9 @@ class DeliveryLimitNotice extends StatelessWidget {
               'para llevarlo a tu casa',
           l.fromKm <= 0
               ? 'El pedido mínimo a domicilio es de ${l.minPieces} piezas, '
-                  'así nos alcanza para la gasolina ⛽'
+                  'así nos alcanza para la gasolina ⛽${_notCountedNote(l)}'
               : 'Tu dirección queda a ≈ ${kmLabel(l.km)}. Desde ${kmLabel(l.fromKm)} el pedido mínimo '
-                  'es de ${l.minPieces} piezas, así nos alcanza para la gasolina ⛽',
+                  'es de ${l.minPieces} piezas, así nos alcanza para la gasolina ⛽${_notCountedNote(l)}',
         ),
       TooFar() => (
           '🗺️',
@@ -117,10 +118,115 @@ class DeliveryLimitNotice extends StatelessWidget {
   }
 }
 
+String _notCountedNote(TooFew l) =>
+    l.notCounted.isEmpty ? '' : '. ${notCountedPhrase(l.notCounted)} para el mínimo (llevas ${l.pieces} que sí).';
+
+/// Por qué paga envío, debajo de "Envío $X" en Tu pedido: el cobro extra por
+/// vivir lejos, los panes que no cuentan (donas…) y cuánto le falta para que baje.
+class ShippingWhy extends StatelessWidget {
+  final ShippingQuote quote;
+  final ShippingRules rules;
+
+  /// Panes de su pedido que no cuentan ("Donas") y cuántas piezas son.
+  final List<String> notCounted;
+  final int notCountedPieces;
+
+  /// "chocolatín y croissants".
+  final String countedWhat;
+
+  /// " de chocolatín o croissant", o vacío si todos los panes cuentan.
+  final String ofWhat;
+
+  /// Piezas (de las que cuentan) que le faltan para el envío gratis. 0 o menos = nada.
+  final int missingForFree;
+
+  const ShippingWhy({
+    super.key,
+    required this.quote,
+    required this.rules,
+    this.notCounted = const [],
+    this.notCountedPieces = 0,
+    this.countedWhat = 'chocolatín y croissants',
+    this.ofWhat = '',
+    this.missingForFree = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    final q = quote;
+    String piezas(int n) => '$n pieza${n == 1 ? '' : 's'}';
+    final bigMissing = rules.farBigPieces - q.pieces;
+    // Las donas solo se explican si con ellas le saldría más barato: si cerca
+    // paga algo, o si lejos ya le alcanzaría para el descuento de pedido grande.
+    final donasMatter = notCounted.isNotEmpty &&
+        (q.normal > 0 ||
+            (q.far > 0 && !q.bigOrder && rules.farBigPieces > 0 && bigMissing <= notCountedPieces));
+    final lines = <(String, String, Color)>[
+      if (q.far > 0)
+        (
+          '🚗',
+          'Vives a ≈ ${kmLabel(q.km)}. Desde ${kmLabel(rules.farFromKm!)} se cobran '
+              '${money(rules.farPerKm)} por cada km de más, por la gasolina de ida y vuelta y el tiempo: '
+              '${kmLabel(q.extraKm)} × ${money(rules.farPerKm)} = ${money((q.extraKm * rules.farPerKm).round())}.',
+          Pan.cacao,
+        ),
+      if (q.far > 0 && q.bigOrder)
+        ('🎉', 'Por ser pedido grande, el cobro por distancia ${farBigLabel(rules.farBigShare)}.', Pan.salvia),
+      // Una pista a la vez: primero lo que le falta para quitar lo normal.
+      if (q.far > 0 && !q.bigOrder && rules.farBigPieces > 0 && bigMissing > 0 &&
+          !(q.normal > 0 && missingForFree > 0))
+        (
+          '💡',
+          'Con ${piezas(bigMissing)} más$ofWhat, el cobro por distancia ${farBigLabel(rules.farBigShare)}.',
+          Pan.caramelo,
+        ),
+      if (donasMatter)
+        ('🍩', '${notCountedPhrase(notCounted)} para el envío, solo $countedWhat (llevas ${q.pieces}).', Pan.cacao),
+      if (q.normal > 0 && missingForFree > 0)
+        (
+          '🎉',
+          q.far > 0
+              ? 'Con ${piezas(missingForFree)} más$ofWhat, solo pagas lo de la distancia.'
+              : 'Con ${piezas(missingForFree)} más$ofWhat, el envío es gratis.',
+          Pan.caramelo,
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (emoji, text, color) in lines)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 22, child: Text(emoji, style: style)),
+                  Expanded(child: Text(text, style: style?.copyWith(color: color))),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "baja a la mitad", "baja al 25%", "ya no se cobra".
+String farBigLabel(double share) {
+  if (share <= 0) return 'ya no se cobra';
+  if ((share - 0.5).abs() < 0.001) return 'baja a la mitad';
+  return 'baja al ${(share * 100).round()}%';
+}
+
 /// Lo que dice la barra del carrito en el menú (en vez de "Elige día y horario")
 /// cuando a su dirección principal le aplica una regla. Null = nada especial.
-String? cartBarNote(DeliveryLimit? limit) => switch (limit) {
+/// Si no hay regla pero vive lejos y paga cobro por distancia, se lo dice con
+/// el envío que lleva ([farFee], 0 = nada).
+String? cartBarNote(DeliveryLimit? limit, {int farFee = 0, double? km}) => switch (limit) {
       TooFew(:final minPieces) => 'A tu casa: mínimo $minPieces piezas',
       TooFar() => 'Tu casa queda fuera de la zona de reparto',
-      null => null,
+      null => farFee > 0 && km != null ? 'Vives a ≈ ${kmLabel(km)}: envío ${money(farFee)}' : null,
     };

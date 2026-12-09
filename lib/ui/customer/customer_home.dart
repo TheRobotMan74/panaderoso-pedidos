@@ -53,17 +53,22 @@ class _CustomerHomeState extends State<CustomerHome> {
   /// Para avisar en la barra del carrito si a su casa hay pedido mínimo (o no llegamos).
   late final Stream<AppConfig> _config = Repo.instance.config();
 
-  /// Lo que la barra del carrito dice en vez de "Elige día y horario" (null = eso).
+  /// Lo que la barra del carrito dice en vez de "Elige día y horario" (null = eso):
+  /// si a su casa hay pedido mínimo, si no llegamos, o si vive lejos y paga más envío.
   String? _cartNote(AppConfig? cfg) {
-    if (cfg == null || _cart.isEmpty || !cfg.shipping.hasLimits) return null;
+    final r = cfg?.shipping;
+    if (cfg == null || r == null || _cart.isEmpty || !(r.hasLimits || (r.enabled && r.hasFarCharge))) return null;
     final home = widget.user.addresses.firstOrNull;
-    return cartBarNote(cfg.shipping.limitForTrip(
+    final km = r.tripKm(
       baseLat: cfg.baseLat,
       baseLng: cfg.baseLng,
       homeLat: home?.lat ?? widget.user.lat,
       homeLng: home?.lng ?? widget.user.lng,
-      pieces: _cart.pieces,
-    ));
+    );
+    if (km == null) return null;
+    final items = _cart.items;
+    final quote = r.quoteFor(km: km, pieces: r.countedPieces(items));
+    return cartBarNote(r.limitForItems(km: km, items: items), farFee: quote.far > 0 ? quote.fee : 0, km: km);
   }
 
   @override
