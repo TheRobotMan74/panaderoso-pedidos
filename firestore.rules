@@ -265,31 +265,9 @@ service cloud.firestore {
     match /orders/{id} {
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid || isOwner());
 
-      // Los pedidos se hacen con la función "hacerPedido", que revisa el cupo.
-      // Crear directo solo se deja (para versiones viejas de la app) en días sin cupo.
-      // El cliente crea su pedido "recibido", sin marcar pagos y con un día abierto.
-      // No hay hora límite: se puede pedir hasta que el dueño empieza a repartir
-      // ("closed") o hasta que termina el día (00:00 UTC + 30 h = medianoche en México).
-      allow create: if signedIn()
-        && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.status == 'recibido'
-        && request.resource.data.paymentVerified == false
-        && request.resource.data.cashCollected == false
-        && request.resource.data.paymentMethod in ['transferencia', 'efectivo']
-        // El saldo a favor solo lo descuenta el servidor (hacerPedido).
-        && !request.resource.data.keys().hasAny(['saldoUsado', 'saldoDevuelto', 'pagadoConSaldo'])
-        && request.resource.data.items is list
-        && request.resource.data.items.size() > 0
-        && exists(/databases/$(database)/documents/deliveryDays/$(request.resource.data.deliveryDate))
-        && get(/databases/$(database)/documents/deliveryDays/$(request.resource.data.deliveryDate)).data.open == true
-        && get(/databases/$(database)/documents/deliveryDays/$(request.resource.data.deliveryDate)).data.get('closed', false) == false
-        && get(/databases/$(database)/documents/deliveryDays/$(request.resource.data.deliveryDate)).data.get('stock', {}).size() == 0
-        // Días especiales (entrega en un punto) solo por hacerPedido.
-        && get(/databases/$(database)/documents/deliveryDays/$(request.resource.data.deliveryDate)).data.get('punto', null) == null
-        && request.time < timestamp.date(
-             int(request.resource.data.deliveryDate.split('-')[0]),
-             int(request.resource.data.deliveryDate.split('-')[1]),
-             int(request.resource.data.deliveryDate.split('-')[2])) + duration.value(30, 'h');
+      // Los pedidos de los clientes se hacen solo con la función "hacerPedido": ahí se
+      // revisa el cupo, el envío y que la app esté al día. Ya no se crean directo
+      // (antes se dejaba a las versiones muy viejas de la app, en días sin cupo).
 
       // El dueño anota a mano pedidos de gente sin la app (WhatsApp, en persona):
       // sin cuenta, marcados manual = true. Puede ser de un día que ya pasó o sin

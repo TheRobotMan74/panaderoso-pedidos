@@ -12,6 +12,7 @@ import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
 import '../logic/market.dart' show marketExtrasFrom;
 import '../models.dart';
+import 'updates.dart';
 
 /// Acceso a los datos en Firebase. Colecciones:
 /// users, products, deliveryDays, dayStock, orders, config/app, tracking/current,
@@ -331,6 +332,10 @@ class Repo {
   Future<void> saveConfig(AppConfig c) =>
       _db.collection('config').doc('app').set(c.toMap());
 
+  /// Prende o apaga "Pedir solo con la app al día" sin tocar lo demás.
+  Future<void> saveForceUpdate(bool on) =>
+      _db.collection('config').doc('app').set({'forzarActualizar': on}, SetOptions(merge: true));
+
   // ---------- Costos (ganancia real) ----------
 
   /// Lo que cuesta hacer cada pan, para la ganancia real en Ventas. Solo lo lee
@@ -381,6 +386,8 @@ class Repo {
     try {
       final r = await FirebaseFunctions.instance.httpsCallable('hacerPedido').call<Object?>({
         ...o.toNewOrderMap(),
+        // Qué versión de la app trae: con una vieja el servidor no deja pedir.
+        'app': await Updates.appInfo(),
         // El envío que vio el cliente: si el servidor calcula otro, no se hace el
         // pedido y se lanza [ShippingChanged] para enseñarle el nuevo.
         'envioMostrado': o.shippingFee,
@@ -393,6 +400,10 @@ class Repo {
     } on FirebaseFunctionsException catch (e) {
       final envio = e.details is Map ? (e.details as Map)['envio'] : null;
       if (e.code == 'aborted' && envio is num) throw ShippingChanged(envio.toInt());
+      final actualizar = e.details is Map ? (e.details as Map)['actualizar'] : null;
+      if (actualizar is String) {
+        throw NeedsUpdate(e.message ?? 'Actualiza la app para poder pedir.', actualizar);
+      }
       if (e.code == 'aborted') throw RejectedByServer(e.message ?? 'Algo cambió. Revisa tu total.');
       if (const ['resource-exhausted', 'failed-precondition', 'invalid-argument'].contains(e.code)) {
         throw RejectedByServer(e.message ?? 'Ya no hay cupo para ese día.');
@@ -1019,4 +1030,11 @@ class RejectedByServer implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// El servidor no dejó pedir porque la app no está al día. [kind] dice qué le
+/// falta: 'mejora', 'apk', 'web' o 'vieja' (ver functions/index.js → faltaActualizar).
+class NeedsUpdate extends RejectedByServer {
+  final String kind;
+  const NeedsUpdate(super.message, this.kind) : super(code: 'actualizar');
 }

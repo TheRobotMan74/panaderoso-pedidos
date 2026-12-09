@@ -74,4 +74,9 @@ class WebPlatform {
       return null;
     }
   }
+
+  /// Vuelve a cargar la página, ya con la versión más nueva (Hosting no la guarda
+  /// en caché: ver hosting/firebase.json).
+  static void reload() => web.window.location.reload();
 }
+

@@ -186,6 +186,8 @@ class _RoleHomeState extends State<_RoleHome> {
     // El dueño también puede usar su panel en la compu (panaderoso.web.app);
     // lo único que se queda en el celular es compartir la ubicación del reparto.
     return UpdateWatcher(
+      // Los clientes necesitan la versión más nueva para pedir (services/update_gate.dart).
+      customer: widget.user.role == Role.cliente,
       child: switch (widget.user.role) {
         Role.dueno => OwnerHome(user: widget.user),
         // La tablet del puesto: solo la caja del mercadito.

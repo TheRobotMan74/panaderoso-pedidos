@@ -9,9 +9,11 @@ import '../../logic/schedule.dart';
 import '../../logic/shipping.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../../services/update_gate.dart';
 import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
+import '../update_gate_widgets.dart';
 import '../widgets.dart';
 import 'addresses.dart';
 import 'customer_home.dart' show QtyStepper;
@@ -83,6 +85,7 @@ class _DayRequestSheetState extends State<DayRequestSheet> {
     if (from != null) _cart.copyFrom(from);
     _cart.addListener(_changed);
     if (widget.editing != null) _edit(widget.editing!, keepDate: widget.keepDate);
+    UpdateGate.instance.check(maxAge: const Duration(minutes: 1));
   }
 
   @override
@@ -472,11 +475,17 @@ class _DayRequestSheetState extends State<DayRequestSheet> {
                 ),
               ),
       ),
-      HoneyButton(
-        icon: Icons.event_available_rounded,
-        label: _date == null ? 'Pedir para ese día' : 'Pedir para el ${dayLabel(_date!)}',
-        busy: _busy,
-        onPressed: ready ? _send : null,
+      // Con la app vieja tampoco se deja pedir para otro día: primero, actualizar.
+      ListenableBuilder(
+        listenable: UpdateGate.instance,
+        builder: (context, _) => mustUpdateToOrder(forced: cfg?.forceUpdate ?? true) && !_busy
+            ? const UpdateRequiredCard()
+            : HoneyButton(
+                icon: Icons.event_available_rounded,
+                label: _date == null ? 'Pedir para ese día' : 'Pedir para el ${dayLabel(_date!)}',
+                busy: _busy,
+                onPressed: ready ? _send : null,
+              ),
       ),
       Padding(
         padding: const EdgeInsets.only(top: 8),

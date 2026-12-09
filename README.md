@@ -42,6 +42,17 @@ Plan gratis de Shorebird: 5,000 instalaciones de mejoras al mes (cada celular qu
 Si se pasa, las mejoras dejan de llegar hasta el mes siguiente; no cobran extra. La API key vence al año: hay que
 crear otra y reemplazar el secreto.
 
+### Para pedir hay que tener la versión más nueva
+
+Cada mejora, APK o versión web lleva un sello (la hora del cambio; `lib/services/app_code.dart`, lo pone GitHub
+al armar). GitHub anota el más nuevo en `version.json` (dentro de la última versión de Releases) y la web en
+`panaderoso.web.app/codigo.json`. Si la app de un cliente está vieja, en lugar de "Hacer pedido" le sale el
+botón para actualizar (bajar la mejora y cerrar y abrir la app, bajar la APK nueva o recargar la página), y el
+servidor (`functions/version.js`, en `hacerPedido`) tampoco le deja pedir. Los de Google Play solo necesitan la
+última mejora de la APK que tienen (las APK nuevas les llegan por Play). Si GitHub no contesta, se deja pedir.
+El dueño lo puede apagar en **Ajustes → Versión de la app** si algo falla (por ejemplo, si se acaban las
+instalaciones de mejoras del mes).
+
 ## Configurar Firebase (una sola vez)
 
 1. Entra a <https://console.firebase.google.com> con tu cuenta de Google y crea el proyecto `panaderoso`.

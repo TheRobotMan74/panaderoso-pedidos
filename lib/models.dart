@@ -616,6 +616,11 @@ class AppConfig {
   final double etaSpeedKmh;
   final double etaStopMinutes;
 
+  /// true = para pedir hay que tener la app al día (la versión más nueva). El
+  /// servidor también lo revisa (functions/index.js → faltaActualizar). Se apaga en
+  /// Ajustes solo si algo falla y los clientes no pueden actualizar.
+  final bool forceUpdate;
+
   const AppConfig({
     this.bankName = '',
     this.clabe = '',
@@ -630,6 +635,7 @@ class AppConfig {
     this.promos = const PromoRules(),
     this.etaSpeedKmh = 25,
     this.etaStopMinutes = 4,
+    this.forceUpdate = true,
   });
 
   factory AppConfig.fromMap(Map<String, dynamic>? m) => AppConfig(
@@ -648,6 +654,7 @@ class AppConfig {
             m?['promos'] == null ? null : Map<String, dynamic>.from(m!['promos'] as Map)),
         etaSpeedKmh: (m?['etaSpeedKmh'] as num?)?.toDouble() ?? 25,
         etaStopMinutes: (m?['etaStopMinutes'] as num?)?.toDouble() ?? 4,
+        forceUpdate: m?['forzarActualizar'] as bool? ?? true,
       );
 
   Map<String, dynamic> toMap() => {
@@ -664,6 +671,7 @@ class AppConfig {
         'promos': promos.toMap(),
         'etaSpeedKmh': etaSpeedKmh,
         'etaStopMinutes': etaStopMinutes,
+        'forzarActualizar': forceUpdate,
       };
 }
 

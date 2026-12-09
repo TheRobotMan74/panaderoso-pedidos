@@ -55,11 +55,27 @@ jobs:
 
       - run: flutter pub get
 
+      # Sello de esta versión (la hora del cambio en segundos). La página abierta lo
+      # compara con codigo.json para saber si hay que recargarla, y el servidor no deja
+      # pedir con una más vieja (lib/services/app_code.dart, functions/version.js).
+      - name: Sellar el código de esta versión
+        id: sello
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          codigo=$(git log -1 --format=%ct HEAD)
+          sed -i "s/^const int kAppCode = .*;/const int kAppCode = $codigo;/" lib/services/app_code.dart
+          grep -q "^const int kAppCode = $codigo;" lib/services/app_code.dart \
+            || { echo "::error::No se pudo poner el sello en lib/services/app_code.dart"; exit 1; }
+          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+
       - name: Armar la versión web
+        env:
+          CODIGO: ${{ steps.sello.outputs.codigo }}
         run: |
           flutter build web --release
           rm -rf hosting/public
           cp -r build/web hosting/public
+          if [ -n "$CODIGO" ]; then echo "{\"codigo\": $CODIGO}" > hosting/public/codigo.json; fi
 
       - name: Entrar a Google (sin contraseñas)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
