@@ -115,6 +115,11 @@ class _CustomerHomeState extends State<CustomerHome> {
   Future<void> _orderAsked(DayRequest r, DeliveryDay day, List<Product> products) async {
     _askedDate = day.date;
     _askedSlot = slotForRequest(r, day);
+    // Si dejó todo listo (y no se pudo hacer solo), va el mismo pan con sus sabores.
+    if (r.order != null && _cart.fillFrom(r.order!.items, products) > 0) {
+      _openCheckout();
+      return;
+    }
     final items = requestProducts(r, products);
     for (final (p, n) in items) {
       if (!p.hasFlavors) {
@@ -179,6 +184,7 @@ class _CustomerHomeState extends State<CustomerHome> {
                   : MyOrdersPage(
                       key: const ValueKey('pedidos'),
                       uid: widget.user.uid,
+                      user: widget.user,
                       homeLat: widget.user.lat,
                       homeLng: widget.user.lng,
                     ),
@@ -241,7 +247,7 @@ class _CustomerHomeState extends State<CustomerHome> {
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.edit_calendar_rounded),
-                  title: Text('Sugerir día y hora'),
+                  title: Text('Pedir para otro día'),
                 ),
               ),
               PopupMenuItem(

@@ -236,12 +236,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
   }
 
-  /// Sugerir otro día, con lo que trae en el carrito como el pan que quiere.
-  void _suggestDay() => showDayRequestSheet(
-        context,
-        widget.user,
-        items: {for (final i in widget.cart.items) i.name: i.qty},
-      );
+  /// Pedir para otro día (que no está abierto), con lo que trae en el carrito.
+  void _suggestDay() => showDayRequestSheet(context, widget.user, cart: widget.cart);
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +545,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 FilledButton.tonalIcon(
                   onPressed: _suggestDay,
                   icon: const Icon(Icons.edit_calendar_rounded),
-                  label: const Text('Sugerir un día y hora'),
+                  label: const Text('Pedir para otro día'),
                 ),
               ],
             ),
@@ -589,7 +585,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              '¿Ningún día te acomoda? Toca "Otro día" y dinos cuándo lo quieres.',
+              '¿Ningún día te acomoda? Toca "Otro día": si lo abrimos, tu pedido se hace solo.',
               style: theme.textTheme.bodySmall?.copyWith(color: Pan.canela),
             ),
           ),
@@ -949,7 +945,7 @@ class _OtherDayCard extends StatelessWidget {
             ),
             SizedBox(height: 3),
             Text(
-              'Sugiere uno',
+              'Pídelo',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Pan.caramelo),
             ),

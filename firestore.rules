@@ -20,6 +20,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'caja';
     }
 
+    // Lo que deja listo el cliente al pedir un día que no está abierto (dayRequests).
+    // Los panes, precios, envío y cupo los revisa el servidor al hacer el pedido.
+    function pedidoDeDiaValido(p) {
+      return p is map
+        && p.keys().hasOnly(['items', 'paymentMethod', 'addressId', 'address', 'addressNotes', 'lat', 'lng'])
+        && p.items is list && p.items.size() > 0 && p.items.size() <= 30
+        && p.paymentMethod in ['transferencia', 'efectivo']
+        && p.get('address', '') is string && p.get('address', '').size() <= 300
+        && p.get('addressNotes', '') is string && p.get('addressNotes', '').size() <= 300;
+    }
+
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isOwner());
       // Cada quien edita sus datos, pero nadie se puede poner rol desde la app.
@@ -126,13 +137,18 @@ service cloud.firestore {
 
     // Días y horas que sugieren los clientes para que se abra entrega.
     // Una por cliente por día: el id es "<uid>_<fecha>".
+    // Con "pedido" (pan, dirección y forma de pago) se vuelve pedido solo cuando el
+    // dueño abre ese día (función responderDiaPedido). estado, orderId, motivo y
+    // respondidoEn solo los pone el servidor. Ya hecho pedido, el cliente no la cambia.
     match /dayRequests/{id} {
       allow read: if isOwner() || (signedIn() && resource.data.customerId == request.auth.uid);
       allow create, update: if (signedIn()
           && id == request.auth.uid + '_' + request.resource.data.date
-          && (resource == null || resource.data.customerId == request.auth.uid)
+          && (resource == null || (resource.data.customerId == request.auth.uid
+               && resource.data.get('estado', '') != 'pedido'))
           && request.resource.data.keys().hasOnly(['customerId', 'customerName', 'date', 'band', 'place',
-               'items', 'note', 'seen', 'notified', 'createdAt'])
+               'items', 'note', 'seen', 'notified', 'createdAt', 'pedido'])
+          && (!('pedido' in request.resource.data) || pedidoDeDiaValido(request.resource.data.pedido))
           && request.resource.data.customerId == request.auth.uid
           && request.resource.data.customerName is string
           && request.resource.data.customerName.size() <= 120

@@ -71,8 +71,11 @@ class RequestedDay {
 
   int get totalPieces => requests.fold(0, (a, r) => a + r.pieces);
 
-  /// Los que todavía no saben que se abrió el día.
-  List<DayRequest> get pending => requests.where((r) => !r.notified).toList();
+  /// Los que todavía esperan respuesta (que abras el día o que les digas que no).
+  List<DayRequest> get pending => requests.where((r) => !r.notified && !r.answered).toList();
+
+  /// De los que esperan, los que ya dejaron todo listo: su pedido se hace solo al decir que sí.
+  List<DayRequest> get autoOrders => pending.where((r) => r.order != null).toList();
 
   /// Horario sugerido para abrir: del inicio de la franja más temprana pedida
   /// al final de la más tarde.
@@ -114,8 +117,11 @@ enum RequestStatus {
 
 /// Cualquier reparto de esa fecha cuenta como "ya lo abriste", aunque lo hayas
 /// pausado o ya estés repartiendo. Solo se puede avisar mientras se puede pedir.
+/// Un día sin abrir al que ya le dijiste que no a todos también está atendido.
 RequestStatus requestStatus(RequestedDay g, List<DeliveryDay> days, DateTime now) {
-  if (!days.any((d) => d.day == g.date)) return RequestStatus.porAbrir;
+  if (!days.any((d) => d.day == g.date)) {
+    return g.pending.isEmpty ? RequestStatus.atendido : RequestStatus.porAbrir;
+  }
   final orderable = orderableDays(days, now).any((d) => d.day == g.date);
   return orderable && g.pending.isNotEmpty ? RequestStatus.faltaAvisar : RequestStatus.atendido;
 }
@@ -173,6 +179,9 @@ enum RequestDoneReason {
   /// Ya empezaste a repartir todos los repartos de esa fecha: ya nadie puede pedir.
   yaRepartiste,
 
+  /// Les dijiste que ese día no habrá pan.
+  lesDijisteQueNo,
+
   /// Lo quitaste a mano (✕ o deslizando).
   loQuitaste,
 }
@@ -195,6 +204,9 @@ RequestDoneReason? requestDoneReason(
   if (_everyoneOrdered(g, days, ordered)) return RequestDoneReason.todosPidieron;
   final same = days.where((d) => d.day == g.date);
   if (same.isNotEmpty && same.every((d) => d.closed)) return RequestDoneReason.yaRepartiste;
+  if (g.requests.isNotEmpty && g.requests.every((r) => r.state == DayRequestState.rechazada)) {
+    return RequestDoneReason.lesDijisteQueNo;
+  }
   if (isDismissed(g, hidden)) return RequestDoneReason.loQuitaste;
   return null;
 }
@@ -204,6 +216,7 @@ String doneReasonText(RequestDoneReason why, int customers) => switch (why) {
       RequestDoneReason.todosPidieron =>
         customers == 1 ? '🛍️ Ya hizo su pedido' : '🛍️ Todos ya hicieron su pedido',
       RequestDoneReason.yaRepartiste => '🚚 Ya empezaste a repartir',
+      RequestDoneReason.lesDijisteQueNo => '❌ Les avisaste que no habrá pan',
       RequestDoneReason.loQuitaste => 'Lo quitaste de la lista',
     };
 
@@ -250,15 +263,73 @@ int unseenRequests(Iterable<DayRequest> all, DateTime now) {
   return all.where((r) => !r.seen && r.date.compareTo(today) >= 0).length;
 }
 
-/// Clientes que pidieron alguno de [dates] y todavía no saben que se abrió.
+/// Clientes que pidieron alguno de [dates] y siguen esperando respuesta.
 List<DayRequest> toNotify(Iterable<DayRequest> all, Iterable<String> dates) {
   final set = dates.toSet();
-  return all.where((r) => set.contains(r.date) && !r.notified).toList();
+  return all.where((r) => set.contains(r.date) && !r.notified && !r.answered).toList();
 }
 
-/// El mensaje que les llega a quienes pidieron el día. [dayText] es "viernes 28 de noviembre".
+/// El mensaje que les llega a quienes solo sugirieron el día (versión vieja de la
+/// app, sin pan elegido). [dayText] es "viernes 28 de noviembre".
 String openedDayMessage(String dayText) =>
     '¡Abrimos el $dayText como lo pediste! 🥐 Ya puedes hacer tu pedido en la app.';
+
+/// El aviso que les llega cuando les dices que no (igual que en functions/index.js).
+(String, String) noBreadMessage(String dayText) => (
+      '😔 El $dayText no habrá pan',
+      'No vamos a poder abrir ese día, así que tu pedido NO se hizo y no tienes que pagar nada. '
+          'Si quieres, pide para otro día en la app 🐻',
+    );
+
+/// El aviso que les llega cuando su pedido se hace solo (el resto lo arma el servidor).
+String autoOrderTitle(String dayText) => '✅ ¡Abrimos el $dayText! Tu pedido ya quedó';
+
+/// Lo que contestó el servidor al decir que sí o que no a un día.
+class DayAnswer {
+  /// A quiénes se les hizo su pedido.
+  final List<String> done;
+
+  /// A quiénes no se les pudo hacer, y por qué (ya les llegó aviso para que pidan ellos).
+  final List<(String, String)> failed;
+
+  /// Los que solo sugirieron (app vieja): les llegó "ya puedes pedir".
+  final List<String> told;
+
+  /// Los que ya tenían pedido para ese día: no se les hizo otro.
+  final List<String> already;
+
+  /// A quiénes les dijiste que no.
+  final List<String> rejected;
+
+  /// A cuántos no les llegó el aviso (no tienen avisos prendidos).
+  final int noPush;
+
+  const DayAnswer({
+    this.done = const [],
+    this.failed = const [],
+    this.told = const [],
+    this.already = const [],
+    this.rejected = const [],
+    this.noPush = 0,
+  });
+
+  factory DayAnswer.fromMap(Map<Object?, Object?> m) {
+    List<String> names(Object? v) => [for (final x in (v as List? ?? const [])) '$x'];
+    return DayAnswer(
+      done: names(m['hechos']),
+      failed: [
+        for (final f in (m['fallos'] as List? ?? const []))
+          if (f is Map) ('${f['nombre'] ?? 'Cliente'}', '${f['motivo'] ?? ''}'),
+      ],
+      told: names(m['avisados']),
+      already: names(m['yaTenian']),
+      rejected: names(m['rechazadas']),
+      noPush: (m['sinAvisos'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  bool get isEmpty => done.isEmpty && failed.isEmpty && told.isEmpty && already.isEmpty && rejected.isEmpty;
+}
 
 /// Limpia la nota. Vacía si no escribió nada.
 String cleanRequestNote(String text) {
@@ -276,14 +347,18 @@ String requestSummary(DayRequest r) {
   ].join(' · ');
 }
 
-// ---------- Del aviso al pedido ----------
+// ---------- Del día pedido al pedido ----------
 //
-// Una sugerencia no es un pedido: es "me gustaría". Cuando el dueño abre ese
-// día, al cliente le sale arriba "¡Abrimos el día que pediste!" con un botón
-// que le llena el carrito y le deja puesto el día y la hora; él solo confirma.
+// El cliente pide un día que no está abierto y deja todo listo (pan, dirección,
+// pago). Cuando el dueño dice que sí (abre ese día), su pedido se hace solo en el
+// servidor y le llega aviso; si dice que no, le llega un aviso claro de que ese
+// día no habrá pan. Solo si su pedido no se pudo hacer solo (o si viene de una
+// versión vieja de la app, que solo sugería), le sale arriba "¡Abrimos el día que
+// pediste!" con un botón que le llena el carrito y le deja puesto el día y la hora.
 
-/// Las sugerencias del cliente cuyo día ya se puede pedir y que todavía no
-/// tienen pedido (en ningún reparto de esa fecha, sin contar los cancelados).
+/// Los días que pidió cuyo día ya se puede pedir y que él tiene que pedir: los de
+/// la versión vieja (sin pan elegido) o los que no se pudieron hacer solos. Sin
+/// los que ya tienen pedido en esa fecha (sin contar los cancelados).
 List<DayRequest> readyToOrder(
   Iterable<DayRequest> mine,
   List<DeliveryDay> days,
@@ -294,9 +369,42 @@ List<DayRequest> readyToOrder(
   final ordered = orderedDates(myOrders);
   return [
     for (final r in mine)
-      if (open.contains(r.date) && !ordered.contains(r.date)) r
+      if (open.contains(r.date) &&
+          !ordered.contains(r.date) &&
+          (r.state == DayRequestState.fallo || (r.order == null && !r.answered)))
+        r
   ]..sort((a, b) => a.date.compareTo(b.date));
 }
+
+/// Los días que pidió y a los que le dijeron que no (de hoy en adelante), para
+/// que le salga claro arriba hasta que lo quite.
+List<DayRequest> rejectedDays(Iterable<DayRequest> mine, DateTime now) {
+  final today = dateKey(now);
+  return [
+    for (final r in mine)
+      if (r.state == DayRequestState.rechazada && r.date.compareTo(today) >= 0) r
+  ]..sort((a, b) => a.date.compareTo(b.date));
+}
+
+/// Para "Mis pedidos": los días que pidió con todo listo (de hoy en adelante)
+/// que todavía no son pedido: esperando, no habrá pan o no se pudo.
+List<DayRequest> dayOrdersToShow(Iterable<DayRequest> mine, DateTime now) {
+  final today = dateKey(now);
+  return [
+    for (final r in mine)
+      if (r.order != null && r.state != DayRequestState.pedido && r.date.compareTo(today) >= 0) r
+  ]..sort((a, b) => a.date.compareTo(b.date));
+}
+
+/// En qué va, en corto, para el cliente.
+String requestStateText(DayRequest r, {bool dayOpen = false}) => switch (r.state) {
+      DayRequestState.pedido => 'Ya es pedido: míralo en Mis pedidos',
+      DayRequestState.rechazada => 'Ese día no habrá pan. Tu pedido no se hizo.',
+      DayRequestState.fallo => 'Abrimos, pero tu pedido no se pudo hacer solo. Pídelo tú.',
+      DayRequestState.esperando when r.order == null =>
+        dayOpen || r.notified ? '¡Ese día ya está abierto! Ya puedes pedir.' : 'Esperando respuesta',
+      DayRequestState.esperando => 'Esperando respuesta: si abrimos, tu pedido se hace solo',
+    };
 
 /// Fechas (AAAA-MM-DD) en las que hay un pedido que no se canceló.
 Set<String> orderedDates(Iterable<BakeryOrder> orders) => {

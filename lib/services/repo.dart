@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../logic/costs.dart';
 import '../logic/credit.dart';
+import '../logic/day_requests.dart' show DayAnswer;
 import '../logic/market.dart' show marketExtrasFrom;
 import '../models.dart';
 
@@ -619,11 +620,44 @@ class Repo {
   List<DayRequest> _toDayRequests(QuerySnapshot<Map<String, dynamic>> s) =>
       s.docs.map((d) => DayRequest.fromMap(d.id, d.data())).toList()..sort((a, b) => a.date.compareTo(b.date));
 
-  /// El cliente sugiere un día y hora. Si ya había sugerido ese día, se reemplaza
-  /// (y vuelve a salir como nueva para el dueño).
-  Future<void> sendDayRequest(DayRequest r) => _dayRequests
-      .doc(DayRequest.idFor(r.customerId, r.date))
-      .set({...r.toMap(), 'createdAt': FieldValue.serverTimestamp()});
+  /// El cliente pide un día (con lo que deja listo para que su pedido se haga
+  /// solo). Si ya había pedido ese día, se reemplaza (y vuelve a salir como nueva
+  /// para el dueño). Regresa false si se guardó sin el pedido listo: pasa si
+  /// todavía no se despliegan las reglas nuevas (entonces queda como sugerencia).
+  Future<bool> sendDayRequest(DayRequest r) async {
+    final doc = _dayRequests.doc(DayRequest.idFor(r.customerId, r.date));
+    try {
+      await doc.set({...r.toMap(), 'createdAt': FieldValue.serverTimestamp()});
+      return true;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied' || r.order == null) rethrow;
+      final map = r.toMap()..remove('pedido');
+      await doc.set({...map, 'createdAt': FieldValue.serverTimestamp()});
+      return false;
+    }
+  }
+
+  /// Solo el dueño: contesta a los que pidieron [date]. Con [yes] (ya abriste ese
+  /// día) a cada uno se le hace su pedido solo; si no, les llega el aviso de que
+  /// ese día no habrá pan. Lanza [RejectedByServer] si el servidor no deja.
+  Future<DayAnswer> answerDayRequests(String date, {required bool yes}) async {
+    try {
+      final r = await FirebaseFunctions.instance
+          .httpsCallable('responderDiaPedido',
+              options: HttpsCallableOptions(timeout: const Duration(seconds: 120)))
+          .call<Object?>({'fecha': date, 'respuesta': yes ? 'si' : 'no'});
+      return DayAnswer.fromMap((r.data as Map?) ?? const {});
+    } on FirebaseFunctionsException catch (e) {
+      if (e.code == 'not-found') {
+        throw const RejectedByServer('Falta actualizar el servidor (firebase deploy --only functions).',
+            code: 'sin-funcion');
+      }
+      if (const ['failed-precondition', 'invalid-argument', 'permission-denied'].contains(e.code)) {
+        throw RejectedByServer(e.message ?? 'No se pudo.');
+      }
+      rethrow;
+    }
+  }
 
   Stream<List<DayRequest>> myDayRequests(String uid) =>
       _dayRequests.where('customerId', isEqualTo: uid).snapshots().map(_toDayRequests);

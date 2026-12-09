@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../logic/day_requests.dart' show dayOrdersToShow;
 import '../../logic/feedback.dart';
 import '../../logic/flavors.dart';
 import '../../logic/schedule.dart';
@@ -18,16 +19,20 @@ import '../theme.dart';
 import '../widgets.dart';
 import '../chat/chat_page.dart' show openCustomerChat;
 import 'addresses.dart';
+import 'day_request_sheet.dart' show DayOrderRequestTile, showDayRequestSheet;
 import 'tracking_page.dart';
 
 class MyOrdersPage extends StatefulWidget {
   final String uid;
 
+  /// Para cambiar lo que pidió para otro día (null = no se puede desde aquí).
+  final AppUser? user;
+
   /// Casa del cliente (para el mapa de pedidos hechos antes de que hubiera mapa).
   final double? homeLat;
   final double? homeLng;
 
-  const MyOrdersPage({super.key, required this.uid, this.homeLat, this.homeLng});
+  const MyOrdersPage({super.key, required this.uid, this.user, this.homeLat, this.homeLng});
 
   @override
   State<MyOrdersPage> createState() => _MyOrdersPageState();
@@ -38,8 +43,30 @@ class _MyOrdersPageState extends State<MyOrdersPage> {
   late final _reviews = Repo.instance.myReviews(widget.uid);
   late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
 
+  /// Lo que pidió para días que no estaban abiertos (se hace pedido solo si abrimos).
+  late final _dayRequests = Repo.instance.myDayRequests(widget.uid);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder<List<DayRequest>>(
+        stream: _dayRequests,
+        builder: (context, reqSnap) =>
+            _build(context, dayOrdersToShow(reqSnap.data ?? const [], DateTime.now())),
+      );
+
+  /// Arriba: "Para otro día" (esperando respuesta, no habrá pan o no se pudo).
+  List<Widget> _dayRequestTiles(List<DayRequest> waiting) {
+    final user = widget.user;
+    return [
+      if (waiting.isNotEmpty) const SectionTitle('Para otro día', padding: EdgeInsets.fromLTRB(4, 4, 4, 6)),
+      for (final r in waiting)
+        DayOrderRequestTile(
+          request: r,
+          onTap: user == null ? null : () => showDayRequestSheet(context, user, editing: r),
+        ),
+    ];
+  }
+
+  Widget _build(BuildContext context, List<DayRequest> waiting) {
     final homeLat = widget.homeLat, homeLng = widget.homeLng;
     return StreamBuilder<List<BakeryOrder>>(
       stream: _orders,
@@ -52,6 +79,12 @@ class _MyOrdersPageState extends State<MyOrdersPage> {
         }
         if (!snap.hasData) return const SkeletonList(count: 3);
         final orders = snap.data!;
+        if (orders.isEmpty && waiting.isNotEmpty) {
+          return ReadableList(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            builder: (context, pad) => ListView(padding: pad, children: _dayRequestTiles(waiting)),
+          );
+        }
         if (orders.isEmpty) {
           return const EmptyState(
             title: 'Aún no tienes pedidos',
@@ -84,6 +117,8 @@ class _MyOrdersPageState extends State<MyOrdersPage> {
                 final reviews = {for (final r in reviewsSnap.data ?? const <Review>[]) r.orderId: r};
                 final now = DateTime.now();
                 final children = <Widget>[
+                  ..._dayRequestTiles(waiting),
+                  if (waiting.isNotEmpty && upcoming.isNotEmpty) const SectionTitle('Tus pedidos'),
                   for (final o in upcoming)
                     _OrderCard(
                       order: o,

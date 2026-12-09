@@ -10,7 +10,7 @@ const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDelet
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { setGlobalOptions, logger } = require('firebase-functions/v2');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue, FieldPath, Timestamp } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { getStorage } = require('firebase-admin/storage');
 
@@ -603,7 +603,21 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
   anotarPase('hacerPedido', req);
   const uid = req.auth && req.auth.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Inicia sesión para hacer tu pedido.');
-  const d = req.data || {};
+  const r = await crearPedido(uid, req.data || {});
+  return { id: r.id, regalos: r.regalos, saldoUsado: r.saldoUsado };
+});
+
+// Hace el pedido de [uid] con los datos [d] (los mismos que manda la app a hacerPedido).
+// Lo usan hacerPedido (el cliente pide) y responderDiaPedido (el dueño abre el día
+// que el cliente pidió y su pedido se hace solo).
+// opts.sugerencia = { ref, fecha }: viene de un día que pidió el cliente. Entonces:
+//  - se usa todo el saldo a favor que alcance (el cliente no está viendo la pantalla);
+//  - si ya tiene pedido para esa fecha no se hace otro: la sugerencia queda con ese;
+//  - la sugerencia se marca hecha en la misma transacción, así aunque el dueño pique
+//    dos veces no sale el pedido doble.
+// Regresa { id, regalos, saldoUsado, resumen } o { yaTenia: true, id } o { yaRespondida: true }.
+async function crearPedido(uid, d, opts = {}) {
+  const sug = opts.sugerencia || null;
 
   const date = d.deliveryDate;
   if (typeof date !== 'string' || !DIA_RE.test(date)) {
@@ -665,9 +679,36 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
   const saldoMostrado = typeof d.saldoMostrado === 'number' && Number.isFinite(d.saldoMostrado)
     ? centavos(d.saldoMostrado) : null;
   const saldoRef = db.collection('saldos').doc(uid);
+  // Del día que pidió: se usa lo que alcance de su saldo, sin comparar con la pantalla.
+  const usarSaldo = saldoMostrado !== null || !!sug;
   let saldoUsado = 0;
+  // Lo que se le dice al cliente en el aviso (solo pedidos que vienen de un día que pidió).
+  let resumen = null;
+  let salida = null;
 
   await db.runTransaction(async (tx) => {
+    salida = null;
+    // Leer la ficha del cliente dentro de la transacción hace que dos pedidos suyos
+    // al mismo tiempo vayan en fila (y no se lleven dos veces el mismo pan gratis).
+    const misPedidos = await tx.get(db.collection('orders').where('customerId', '==', uid));
+    if (sug) {
+      const s = await tx.get(sug.ref);
+      if (!s.exists || s.get('estado')) {
+        salida = { yaRespondida: true };
+        return;
+      }
+      // Ya pidió ese día por su cuenta (por ejemplo, con "Pedir esto"): no se hace otro.
+      const ya = misPedidos.docs.find((o) => o.get('status') !== 'cancelado'
+        && fechaDeReparto(o.get('deliveryDate')) === sug.fecha);
+      if (ya) {
+        tx.update(sug.ref, {
+          estado: 'pedido', orderId: ya.id, notified: true, seen: true,
+          respondidoEn: FieldValue.serverTimestamp(),
+        });
+        salida = { yaTenia: true, id: ya.id };
+        return;
+      }
+    }
     const day = await tx.get(dayRef);
     if (!day.exists || day.get('open') !== true || day.get('closed') === true) {
       throw new HttpsError('failed-precondition', 'Ese día ya no recibe pedidos. Elige otro día.');
@@ -684,11 +725,8 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
 
     const prods = await tx.getAll(...ids.map((id) => db.collection('products').doc(id)));
     const stock = await tx.get(stockRef);
-    // Leer la ficha del cliente dentro de la transacción hace que dos pedidos suyos
-    // al mismo tiempo vayan en fila (y no se lleven dos veces el mismo pan gratis).
     const promo = await tx.get(promoRef);
-    const misPedidos = await tx.get(db.collection('orders').where('customerId', '==', uid));
-    const saldoDoc = saldoMostrado === null ? null : await tx.get(saldoRef);
+    const saldoDoc = usarSaldo ? await tx.get(saldoRef) : null;
 
     // Nombre y precio salen del catálogo, no del celular.
     const items = [];
@@ -747,7 +785,7 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     // ----- Saldo a favor -----
     // Se descuenta todo lo que alcance; si sobra, se queda para el siguiente pedido.
     const saldoAntes = saldoDoc ? saldoDe(saldoDoc) : 0;
-    saldoUsado = saldoMostrado === null ? 0 : saldoAUsar(saldoAntes, subtotal + shippingFee);
+    saldoUsado = usarSaldo ? saldoAUsar(saldoAntes, subtotal + shippingFee) : 0;
     if (saldoMostrado !== null && Math.abs(saldoUsado - saldoMostrado) > 0.009) {
       // Cambió mientras pedía (por ejemplo, el dueño se lo acababa de poner o quitar).
       throw new HttpsError('aborted', 'Tu saldo a favor cambió. Revisa tu total y vuelve a intentar.',
@@ -848,12 +886,25 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
       lat: punto ? punto.lat : lat,
       lng: punto ? punto.lng : lng,
       nearNotified: false,
+      // Se hizo solo al abrir el día que pidió el cliente (responderDiaPedido).
+      ...(sug ? { desdeSugerencia: true } : {}),
       createdAt: FieldValue.serverTimestamp(),
     });
+    if (sug) {
+      tx.update(sug.ref, {
+        estado: 'pedido', orderId: orderRef.id, motivo: FieldValue.delete(), notified: true, seen: true,
+        respondidoEn: FieldValue.serverTimestamp(),
+      });
+    }
+    resumen = {
+      items, subtotal, shippingFee, total: subtotal + shippingFee, saldoUsado, pagadoConSaldo,
+      slot: d.slot, slotMinutes: Number(day.get('slotMinutes')) || 60, punto: punto ? punto.name : null,
+    };
   });
 
-  return { id: orderRef.id, regalos: regalados, saldoUsado };
-});
+  if (salida) return salida;
+  return { id: orderRef.id, regalos: regalados, saldoUsado, resumen };
+}
 
 // Si se cancela el pedido que traía el pan de bienvenida, el cliente lo puede
 // volver a usar en su siguiente pedido.
@@ -1378,6 +1429,205 @@ exports.mandarMensaje = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req
   const enviados = resultados.filter(Boolean).length;
   logger.info('mensaje del dueño', { clientes: clientes.length, enviados });
   return { enviados, sinAvisos: clientes.length - enviados };
+});
+
+// ---------------------------------------------------------------------------
+// Días que piden los clientes → su pedido se hace solo
+// ---------------------------------------------------------------------------
+// El cliente pide un día que no está abierto y deja todo listo en
+// dayRequests/{uid_fecha}.pedido: el pan (con sabores), a dónde y cómo paga.
+// El dueño contesta una sola vez por día:
+//  - "si" (ya abrió ese día): a cada uno se le hace su pedido con la misma cuenta de
+//    hacerPedido (cupo, envío, zona de reparto, promos, saldo a favor) y le llega el
+//    aviso "Tu pedido ya quedó". Si algo no deja (ya no alcanzó el pan, quedó fuera
+//    de zona...), queda estado 'fallo' con el motivo y le llega un aviso para que lo
+//    pida él con "Pedir esto". Las sugerencias de versiones viejas de la app (sin
+//    .pedido) reciben el aviso de antes: "Abrimos el día que pediste, ya puedes pedir".
+//  - "no": estado 'rechazada' y le llega un aviso muy claro de que ese día no habrá
+//    pan (en la app además le sale una tarjeta hasta que la quita).
+// estado, orderId, motivo y respondidoEn solo los escribe el servidor (firestore.rules).
+
+// Franjas de hora que puede pedir el cliente (minutos del día). Igual que requestBands
+// en lib/logic/day_requests.dart.
+const FRANJAS = {
+  temprano: [6 * 60, 9 * 60],
+  manana: [9 * 60, 12 * 60],
+  mediodia: [12 * 60, 15 * 60],
+  tarde: [15 * 60, 18 * 60],
+  noche: [18 * 60, 21 * 60],
+};
+const minutoDe = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
+// 'AAAA-MM-DD-2' (segundo reparto) → 'AAAA-MM-DD'.
+const fechaDeReparto = (id) => String(id || '').slice(0, 10);
+const enFranja = (slot, franja) => { const m = minutoDe(slot); return m >= franja[0] && m < franja[1]; };
+
+// Qué reparto de esa fecha le toca: solo de su mismo lugar (a domicilio o el punto
+// que pidió); el que tenga horario en su franja y, si ninguno, el primero.
+// Igual que dayForRequest en Dart, pero sin cambiarle el lugar.
+function repartoParaSugerencia(sug, repartos) {
+  const lugar = sinAcentos(texto(sug.place, 80));
+  const mismos = repartos.filter((r) => {
+    const punto = puntoDelDia(r);
+    return lugar ? !!punto && sinAcentos(punto.name) === lugar : !punto;
+  });
+  const franja = FRANJAS[sug.band];
+  return mismos.find((r) => franja && (r.get('slots') || []).some((s) => enFranja(s, franja)))
+    || mismos[0] || null;
+}
+
+// El primer horario que empieza dentro de su franja; si ninguno, el más cercano.
+function horarioParaSugerencia(sug, reparto) {
+  const slots = (reparto.get('slots') || []).filter((s) => HORA_RE.test(s)).sort();
+  if (!slots.length) return null;
+  const franja = FRANJAS[sug.band];
+  if (!franja) return slots[0];
+  const dentro = slots.find((s) => enFranja(s, franja));
+  if (dentro) return dentro;
+  const lejos = (s) => (minutoDe(s) < franja[0] ? franja[0] - minutoDe(s) : minutoDe(s) - franja[1] + 1);
+  return slots.reduce((a, b) => (lejos(b) < lejos(a) ? b : a));
+}
+
+// "4 Chocolatín, 2 Donas. Entrega de 9:00 a 10:00. Total $130 en efectivo al recibir."
+function textoPedidoHecho(r, metodo) {
+  const pan = r.items.filter((i) => !i.regalo).map((i) => `${i.qty} ${i.name}`).join(', ');
+  const regalo = r.items.filter((i) => i.regalo).reduce((s, i) => s + i.qty, 0);
+  const cuando = `${r.punto ? `En ${r.punto}` : 'Entrega'} de ${horarioBonito(r.slot, r.slotMinutes)}`;
+  const aPagar = centavos(r.total - r.saldoUsado);
+  const pago = r.pagadoConSaldo ? 'Lo paga tu saldo a favor.'
+    : metodo === 'transferencia' ? `Total ${pesos(aPagar)} por transferencia (tu captura la subes en Mis pedidos).`
+      : `Total ${pesos(aPagar)} en efectivo al recibir.`;
+  return [`${pan}.`, `${cuando}.`, pago, regalo ? `¡Lleva ${regalo} de regalo! 🎁` : ''].filter(Boolean).join(' ');
+}
+
+// Marca la sugerencia (si nadie la contestó todavía). Regresa true si la marcó.
+async function contestarSugerencia(ref, cambios) {
+  return getFirestore().runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists || s.get('estado')) return false;
+    tx.update(ref, { ...cambios, notified: true, seen: true, respondidoEn: FieldValue.serverTimestamp() });
+    return true;
+  });
+}
+
+const avisarSinTronar = (uid, title, body, extra) =>
+  avisarCliente(uid, title, body, extra).catch((e) => {
+    logger.warn('aviso de día pedido', uid, e);
+    return false;
+  });
+
+exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('responderDiaPedido', req);
+  if (!(await esDueno(req.auth && req.auth.uid))) {
+    throw new HttpsError('permission-denied', 'Solo el dueño puede contestar los días que piden.');
+  }
+  const datos = req.data || {};
+  const fecha = String(datos.fecha || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new HttpsError('invalid-argument', 'Fecha no válida.');
+  if (!['si', 'no'].includes(datos.respuesta)) throw new HttpsError('invalid-argument', 'Respuesta no válida.');
+
+  const db = getFirestore();
+  const dia = diaBonito(fecha).replace(',', ''); // "sábado 12 de diciembre"
+  const tag = `dia-pedido-${fecha}`;
+  // Las que siguen esperando respuesta, la más vieja primero (quien pidió primero
+  // alcanza pan primero si el cupo no da para todos).
+  const ms = (doc) => { const t = doc.get('createdAt'); return t && t.toMillis ? t.toMillis() : Infinity; };
+  const esperando = (await db.collection('dayRequests').where('date', '==', fecha).get()).docs
+    .filter((doc) => !doc.get('estado'))
+    .sort((a, b) => ms(a) - ms(b));
+  const nombre = (doc) => texto(doc.get('customerName'), 120) || 'Cliente';
+
+  if (datos.respuesta === 'no') {
+    const res = { rechazadas: [], sinAvisos: 0 };
+    for (const doc of esperando) {
+      if (!(await contestarSugerencia(doc.ref, { estado: 'rechazada' }))) continue;
+      res.rechazadas.push(nombre(doc));
+      const llego = await avisarSinTronar(doc.get('customerId'), `😔 El ${dia} no habrá pan`,
+        'No vamos a poder abrir ese día, así que tu pedido NO se hizo y no tienes que pagar nada. '
+        + 'Si quieres, pide para otro día en la app 🐻', { tag });
+      if (!llego) res.sinAvisos++;
+    }
+    logger.info('día pedido: no', { fecha, clientes: res.rechazadas.length });
+    return res;
+  }
+
+  // "Sí": los repartos de esa fecha que todavía reciben pedidos.
+  const numero = (id) => Number(id.slice(11)) || 1;
+  const repartos = (await db.collection('deliveryDays')
+    .where(FieldPath.documentId(), '>=', fecha)
+    .where(FieldPath.documentId(), '<=', `${fecha}-99`)
+    .get()).docs
+    .filter((r) => fechaDeReparto(r.id) === fecha && r.get('open') === true && r.get('closed') !== true)
+    .sort((a, b) => numero(a.id) - numero(b.id));
+  if (!repartos.length) {
+    throw new HttpsError('failed-precondition', `Primero abre el ${dia} en Días de entrega.`);
+  }
+
+  const res = { hechos: [], fallos: [], avisados: [], yaTenian: [], sinAvisos: 0 };
+  for (const doc of esperando) {
+    const s = doc.data();
+    const uid = s.customerId;
+    const p = s.pedido;
+    if (!p || typeof p !== 'object' || !Array.isArray(p.items) || p.items.length === 0) {
+      // Versión vieja de la app: solo dijo día y hora. Se le avisa para que pida él.
+      if (s.notified === true) continue;
+      await doc.ref.update({ notified: true, seen: true });
+      res.avisados.push(nombre(doc));
+      const llego = await avisarSinTronar(uid, 'Panaderoso 🥐',
+        `¡Abrimos el ${dia} como lo pediste! 🥐 Ya puedes hacer tu pedido en la app.`);
+      if (!llego) res.sinAvisos++;
+      continue;
+    }
+
+    let motivo = null;
+    let r = null;
+    const reparto = repartoParaSugerencia(s, repartos);
+    if (!reparto) {
+      const otro = puntoDelDia(repartos[0]);
+      motivo = otro ? `Ese día la entrega es en ${otro.name}, no ${s.place ? `en ${s.place}` : 'a domicilio'}.`
+        : `Ese día la entrega es a domicilio, no en ${s.place}.`;
+    } else {
+      const u = await db.collection('users').doc(uid).get();
+      try {
+        r = await crearPedido(uid, {
+          deliveryDate: reparto.id,
+          slot: horarioParaSugerencia(s, reparto),
+          paymentMethod: p.paymentMethod,
+          items: p.items,
+          customerName: (u.exists && u.get('name')) || s.customerName,
+          phone: (u.exists && u.get('phone')) || '',
+          address: p.address,
+          addressNotes: p.addressNotes,
+          lat: p.lat,
+          lng: p.lng,
+          notes: s.note,
+        }, { sugerencia: { ref: doc.ref, fecha } });
+      } catch (e) {
+        if (!(e instanceof HttpsError)) logger.error('pedido de día pedido', uid, e);
+        motivo = e instanceof HttpsError ? e.message : 'Algo falló al hacer tu pedido.';
+      }
+    }
+    if (r && r.yaRespondida) continue;
+    if (r && r.yaTenia) {
+      res.yaTenian.push(nombre(doc));
+      continue;
+    }
+    let llego;
+    if (r) {
+      res.hechos.push(nombre(doc));
+      llego = await avisarSinTronar(uid, `✅ ¡Abrimos el ${dia}! Tu pedido ya quedó`,
+        textoPedidoHecho(r.resumen, p.paymentMethod), { tag });
+    } else {
+      if (!(await contestarSugerencia(doc.ref, { estado: 'fallo', motivo: texto(motivo, 300) }))) continue;
+      res.fallos.push({ nombre: nombre(doc), motivo });
+      llego = await avisarSinTronar(uid, `Abrimos el ${dia}, pero tu pedido no se pudo hacer`,
+        `${motivo} Entra a la app para pedirlo tú 🐻`, { tag });
+    }
+    if (!llego) res.sinAvisos++;
+  }
+  logger.info('día pedido: sí', {
+    fecha, hechos: res.hechos.length, fallos: res.fallos.length, avisados: res.avisados.length,
+  });
+  return res;
 });
 
 // ---------------------------------------------------------------------------
