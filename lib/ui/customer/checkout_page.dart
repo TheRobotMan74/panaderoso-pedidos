@@ -13,6 +13,7 @@ import '../../logic/shipping.dart';
 import '../../logic/stock.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../../services/update_gate.dart';
 import '../format.dart';
 import '../order_placed.dart';
 import '../pickup_widgets.dart';
@@ -20,6 +21,7 @@ import '../product_image.dart';
 import '../promo_widgets.dart';
 import '../stock_widgets.dart';
 import '../theme.dart';
+import '../update_gate_widgets.dart';
 import '../widgets.dart';
 import 'day_request_sheet.dart';
 import 'addresses.dart';
@@ -79,6 +81,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
   late SavedAddress? _dest = widget.user.addresses.firstOrNull;
 
   late final _creditStream = Repo.instance.credit(widget.user.uid);
+
+  @override
+  void initState() {
+    super.initState();
+    // Antes de pedir, que la app esté al día (si ya se revisó hace poco, no se repite).
+    UpdateGate.instance.check(maxAge: const Duration(minutes: 1));
+  }
 
   Future<void> _chooseAddress() async {
     final a = await pickAddress(context, uid: widget.user.uid, selectedId: _dest?.id);
@@ -168,6 +177,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('El envío cambió a ${money(e.fee.toDouble())}. Revisa tu total y vuelve a intentar.')),
       );
+    } on NeedsUpdate catch (e) {
+      // La app está vieja: el servidor no dejó pedir. Sale el botón para actualizar.
+      if (!mounted) return;
+      setState(() => _busy = false);
+      UpdateGate.instance.serverSaysUpdate(e.kind);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } on RejectedByServer catch (e) {
       // Por ejemplo: alguien más se llevó los últimos panes justo antes.
       if (!mounted) return;
@@ -743,15 +758,25 @@ class _CheckoutPageState extends State<CheckoutPage> {
           ),
         ),
         const SizedBox(height: 22),
-        HoneyButton(
-          icon: Icons.shopping_bag_rounded,
-          label: _busy
-              ? 'Enviando…'
-              : covered
-                  ? 'Hacer pedido · lo paga tu saldo'
-                  : 'Hacer pedido · ${money(toPay)}',
-          busy: _busy,
-          onPressed: canPlace ? () => _place(day) : null,
+        // Con la app vieja no se puede pedir: en lugar del botón, el de actualizar.
+        ListenableBuilder(
+          listenable: UpdateGate.instance,
+          builder: (context, _) => AnimatedSwitcher(
+            duration: Motion.of(context, Motion.medio),
+            child: mustUpdateToOrder(forced: cfg.forceUpdate) && !_busy
+                ? const UpdateRequiredCard(key: ValueKey('actualizar'))
+                : HoneyButton(
+                    key: const ValueKey('pedir'),
+                    icon: Icons.shopping_bag_rounded,
+                    label: _busy
+                        ? 'Enviando…'
+                        : covered
+                            ? 'Hacer pedido · lo paga tu saldo'
+                            : 'Hacer pedido · ${money(toPay)}',
+                    busy: _busy,
+                    onPressed: canPlace ? () => _place(day) : null,
+                  ),
+          ),
         ),
         AnimatedSwitcher(
           duration: Motion.of(context, Motion.rapido),

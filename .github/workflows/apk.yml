@@ -15,6 +15,10 @@
 # a mano; con el secreto PLAY_SERVICE_ACCOUNT_JSON se sube solo a Play (pista "alpha" =
 # prueba cerrada; se cambia con la variable PLAY_TRACK, p. ej. "production").
 #
+# Para pedir, los clientes necesitan la versión más nueva: cada mejora o APK lleva un
+# sello (lib/services/app_code.dart) y se anota en version.json, dentro de la versión de
+# Releases. La app y el servidor (functions/version.js) lo comparan antes de cada pedido.
+#
 # Las mejoras y las APK se arman con --no-tree-shake-icons (la fuente de íconos completa),
 # para que usar un ícono nuevo ya no obligue a sacar una APK nueva.
 name: APK
@@ -172,6 +176,20 @@ jobs:
             echo "base=$base" >> "$GITHUB_OUTPUT"
           fi
 
+      # Sello de esta versión: la hora del cambio en segundos. Con él la app y el servidor
+      # saben si un celular ya tiene lo más nuevo (sin eso no se deja pedir).
+      # Ver lib/services/app_code.dart y functions/version.js.
+      - name: Sellar el código de esta versión
+        id: sello
+        if: steps.decidir.outputs.modo == 'mejora' || steps.decidir.outputs.modo == 'apk'
+        run: |
+          codigo=$(git log -1 --format=%ct HEAD)
+          sed -i "s/^const int kAppCode = .*;/const int kAppCode = $codigo;/" lib/services/app_code.dart
+          # Sin sello, todos los celulares se verían viejos: mejor no publicar nada.
+          grep -q "^const int kAppCode = $codigo;" lib/services/app_code.dart \
+            || { echo "::error::No se pudo poner el sello en lib/services/app_code.dart"; exit 1; }
+          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+
       # Shorebird compara con la última APK. Si hay cambios que un parche no puede llevar
       # (código nativo o imágenes), no manda nada y en el siguiente paso se arma una APK nueva.
       - name: Mandar mejora (parche de Shorebird)
@@ -211,6 +229,23 @@ jobs:
           gh release edit "$tag" --notes-file notas.md
           echo "### ✅ Mejora $NUMERO enviada a $tag: les llega sola a los celulares" >> "$GITHUB_STEP_SUMMARY"
 
+      # version.json (en la misma versión de Releases): la APK más nueva y el sello de la
+      # última mejora de cada APK. La app y el servidor lo leen para no dejar pedir con
+      # una app vieja. Se anota ya que la mejora está publicada (ya se puede bajar).
+      - name: Anotar la versión más nueva (version.json)
+        if: steps.mejora.outputs.resultado == 'ok'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.decidir.outputs.base }}
+          CODIGO: ${{ steps.sello.outputs.codigo }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          apk=${BASE##*+}
+          gh release download "$tag" -p version.json -O anterior.json --clobber 2>/dev/null || echo '{}' > anterior.json
+          jq --argjson apk "$apk" --argjson codigo "$CODIGO" -f .github/version.jq anterior.json > version.json
+          cat version.json
+          gh release upload "$tag" version.json --clobber
+
       - name: Armar APK nueva con Shorebird
         id: apk
         if: steps.decidir.outputs.modo == 'apk' || steps.mejora.outputs.resultado == 'necesita_apk'
@@ -227,6 +262,19 @@ jobs:
           echo "version=$nombre+$NUMERO" >> "$GITHUB_OUTPUT"
           echo "### 📦 APK nueva v$NUMERO publicada: la app avisa para descargarla" >> "$GITHUB_STEP_SUMMARY"
 
+      # Igual que con las mejoras: version.json va con la APK nueva (se lleva lo que
+      # tenía la versión anterior, para los de Google Play que siguen en esa).
+      - name: Preparar version.json de la APK nueva
+        if: steps.apk.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.run_number }}
+          CODIGO: ${{ steps.sello.outputs.codigo }}
+        run: |
+          gh release download -p version.json -O anterior.json --clobber 2>/dev/null || echo '{}' > anterior.json
+          jq --argjson apk "$NUMERO" --argjson codigo "$CODIGO" -f .github/version.jq anterior.json > version.json
+          cat version.json
+
       - name: Publicar APK nueva en Releases
         if: steps.apk.outcome == 'success'
         uses: softprops/action-gh-release@v2
@@ -234,7 +282,9 @@ jobs:
           tag_name: v${{ github.run_number }}
           name: Panaderoso v${{ github.run_number }}
           make_latest: true
-          files: panaderoso.apk
+          files: |
+            panaderoso.apk
+            version.json
           body: |
             APK nueva: trae cambios que una mejora automática no puede llevar.
             Quien tenga la app verá el aviso "Hay una versión nueva" para descargarla.

@@ -8,4 +8,5 @@ class WebPlatform {
   static bool get mapsReady => false;
   static Future<bool> loadGoogleMaps(String key) async => false;
   static Future<Map<String, String>?> firebaseHostingConfig() async => null;
+  static void reload() {}
 }

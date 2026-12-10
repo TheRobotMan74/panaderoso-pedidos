@@ -151,6 +151,20 @@ class _SettingsFormState extends State<_SettingsForm> {
 
   static String _short(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
   late bool _routeReturn = widget.initial.routeReturn;
+
+  /// Pedir solo con la app al día (se guarda en cuanto se mueve el switch).
+  late bool _forceUpdate = widget.initial.forceUpdate;
+
+  Future<void> _setForceUpdate(bool on) async {
+    setState(() => _forceUpdate = on);
+    await Repo.instance.saveForceUpdate(on);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(on
+          ? 'Listo: para pedir, los clientes necesitan la versión más nueva'
+          : 'Apagado: los clientes pueden pedir aunque no hayan actualizado'),
+    ));
+  }
   late double? _baseLng = widget.initial.baseLng;
   late bool _loyaltyOn = widget.initial.promos.loyaltyEnabled;
   late final _loyaltyGoal = TextEditingController(text: widget.initial.promos.loyaltyGoal.toString());
@@ -196,6 +210,7 @@ class _SettingsFormState extends State<_SettingsForm> {
       baseLat: _baseLat,
       baseLng: _baseLng,
       routeReturn: _routeReturn,
+      forceUpdate: _forceUpdate,
       etaSpeedKmh:
           (double.tryParse(_etaSpeed.text.replaceAll(',', '.')) ?? widget.initial.etaSpeedKmh).clamp(5, 90),
       etaStopMinutes:
@@ -677,6 +692,18 @@ class _SettingsFormState extends State<_SettingsForm> {
             labelText: 'Pedido mínimo para el regalo',
             suffixText: 'piezas',
           ),
+        ),
+        const Divider(height: 40),
+        const SectionTitle('Versión de la app', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Pedir solo con la app al día'),
+          subtitle: const Text(
+            'Si un cliente tiene una versión vieja, primero actualiza (con un toque) y luego pide. '
+            'Apágalo solo si algo falla y no pueden actualizar.',
+          ),
+          value: _forceUpdate,
+          onChanged: _setForceUpdate,
         ),
         const SizedBox(height: 24),
         HoneyButton(label: 'Guardar', icon: Icons.check_rounded, onPressed: _save),

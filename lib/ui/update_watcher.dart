@@ -2,15 +2,20 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/update_gate.dart';
 import '../services/updates.dart';
 import 'theme.dart';
 
 /// Revisa una vez al abrir la app si hay novedades, sin estorbar:
 /// - APK nueva: ventana "Hay una versión nueva" con botón para descargarla.
 /// - Mejora ya bajada: aviso abajo para cerrar y abrir la app y verla.
+///
+/// A los clientes ([customer]) los revisa [UpdateGate]: para pedir necesitan la
+/// versión más nueva, y el aviso va arriba del menú (update_gate_widgets.dart).
 class UpdateWatcher extends StatefulWidget {
   final Widget child;
-  const UpdateWatcher({super.key, required this.child});
+  final bool customer;
+  const UpdateWatcher({super.key, required this.child, this.customer = false});
 
   @override
   State<UpdateWatcher> createState() => _UpdateWatcherState();
@@ -23,14 +28,25 @@ class _UpdateWatcherState extends State<UpdateWatcher> {
   @override
   void initState() {
     super.initState();
+    if (_checked || !kReleaseMode) return;
     // En la web no hay APK ni mejoras: cada vez que se abre ya trae lo más nuevo.
-    if (_checked || !kReleaseMode || kIsWeb) return;
+    // Pero si se quedó abierta, el cliente necesita recargarla para pedir.
+    if (kIsWeb && !widget.customer) return;
     _checked = true;
     // Primero que cargue la pantalla; la revisión va después, en segundo plano.
     Future.delayed(const Duration(seconds: 3), _check);
   }
 
   Future<void> _check() async {
+    if (widget.customer) {
+      final gate = UpdateGate.instance..start();
+      await gate.check();
+      var apk = gate.state == UpdateGateState.apk ? gate.apk : null;
+      // Por si no se pudo leer lo más nuevo: la ventana de APK nueva de siempre.
+      if (apk == null && gate.state == UpdateGateState.ok && !kIsWeb) apk = await Updates.checkNewApk();
+      if (mounted && apk != null) await showNewApkDialog(context, apk);
+      return;
+    }
     final apk = await Updates.checkNewApk();
     if (!mounted) return;
     if (apk != null) {

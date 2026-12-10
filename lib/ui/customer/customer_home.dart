@@ -19,6 +19,7 @@ import '../pickup_widgets.dart';
 import '../push_reminder.dart';
 import '../stock_widgets.dart';
 import '../theme.dart';
+import '../update_gate_widgets.dart';
 import '../widgets.dart';
 import '../chat/chat_page.dart';
 import 'bear_secret.dart';
@@ -52,6 +53,9 @@ class _CustomerHomeState extends State<CustomerHome> {
 
   /// Para avisar en la barra del carrito si a su casa hay pedido mínimo (o no llegamos).
   late final Stream<AppConfig> _config = Repo.instance.config();
+
+  /// Para el aviso de versión nueva de arriba (si el dueño exige la app al día).
+  late final Stream<AppConfig> _configTop = Repo.instance.config();
 
   /// Lo que la barra del carrito dice en vez de "Elige día y horario" (null = eso):
   /// si a su casa hay pedido mínimo, si no llegamos, o si vive lejos y paga más envío.
@@ -169,7 +173,12 @@ class _CustomerHomeState extends State<CustomerHome> {
 
   /// En la versión web (iPhone) arriba va el aviso para instalarla o activar avisos.
   /// En Android, si tiene apagadas las notificaciones, el recordatorio para prenderlas.
+  /// Y hasta arriba, si hay versión nueva de la app, el aviso para actualizar.
   Widget _withWebBanner(Widget body) => Column(children: [
+        StreamBuilder<AppConfig>(
+          stream: _configTop,
+          builder: (context, cfg) => UpdateBanner(forced: cfg.data?.forceUpdate ?? true),
+        ),
         kIsWeb ? WebAppBanner(user: widget.user) : const PushReminder(),
         Expanded(child: body),
       ]);

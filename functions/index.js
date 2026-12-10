@@ -13,6 +13,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue, FieldPath, Timestamp } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { getStorage } = require('firebase-admin/storage');
+const { faltaActualizar, versionesPublicadas, MENSAJES: MENSAJES_VERSION } = require('./version');
 
 initializeApp();
 
@@ -656,9 +657,25 @@ exports.hacerPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
   anotarPase('hacerPedido', req);
   const uid = req.auth && req.auth.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Inicia sesión para hacer tu pedido.');
+  await revisarVersion(uid, req.data && req.data.app);
   const r = await crearPedido(uid, req.data || {});
   return { id: r.id, regalos: r.regalos, saldoUsado: r.saldoUsado };
 });
+
+// Para pedir hay que tener la app al día (ver version.js). Si no, se rechaza con
+// details.actualizar = qué le falta, y la app enseña el botón para actualizar.
+// El dueño lo puede apagar en Ajustes (config/app.forzarActualizar = false) si algo
+// falla y los clientes no pueden actualizar. Al dueño nunca se le pide.
+async function revisarVersion(uid, app) {
+  const { android, web } = await versionesPublicadas();
+  const falta = faltaActualizar(app, android, web);
+  if (!falta) return;
+  const config = (await getFirestore().collection('config').doc('app').get()).data() || {};
+  if (config.forzarActualizar === false) return;
+  if (await esDueno(uid)) return;
+  logger.info('version vieja', { uid, falta, app: app || null });
+  throw new HttpsError('failed-precondition', MENSAJES_VERSION[falta], { actualizar: falta });
+}
 
 // Hace el pedido de [uid] con los datos [d] (los mismos que manda la app a hacerPedido).
 // Lo usan hacerPedido (el cliente pide) y responderDiaPedido (el dueño abre el día

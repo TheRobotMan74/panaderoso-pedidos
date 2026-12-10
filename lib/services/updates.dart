@@ -1,8 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shorebird_code_push/shorebird_code_push.dart';
+
+import '../logic/app_version.dart';
+import 'app_code.dart';
 
 /// Una APK más nueva que la instalada, publicada en GitHub Releases.
 class NewApk {
@@ -104,22 +109,28 @@ class Updates {
   /// Revisa si hay una mejora y la baja. Regresa true cuando ya está bajada y solo falta
   /// cerrar y volver a abrir la app para verla.
   ///
-  /// La app de todos modos baja las mejoras sola al abrirse; esto solo sirve para avisar.
-  static Future<bool> downloadPatch() async {
+  /// La app de todos modos baja las mejoras sola al abrirse; si ya se estaba bajando,
+  /// espera a que termine (hasta [wait]).
+  static Future<bool> downloadPatch({Duration wait = const Duration(seconds: 90)}) async {
     if (!kReleaseMode) return false;
     try {
       final sb = _shorebird;
       if (!sb.isAvailable) return false;
-      var status = await sb.checkForUpdate();
-      if (status == UpdateStatus.outdated) {
+      final until = DateTime.now().add(wait);
+      while (true) {
+        final status = await sb.checkForUpdate();
+        if (status == UpdateStatus.restartRequired) return true;
+        // Al día (o sin forma de saber): no hay mejora que bajar.
+        if (status != UpdateStatus.outdated) return false;
+        if (DateTime.now().isAfter(until)) return false;
         try {
           await sb.update();
+          continue;
         } on UpdateException catch (_) {
-          // Puede que ya se estuviera bajando sola; abajo se vuelve a revisar.
+          // Puede que ya se estuviera bajando sola; se espera un poco y se vuelve a revisar.
         }
-        status = await sb.checkForUpdate();
+        await Future<void>.delayed(const Duration(seconds: 3));
       }
-      return status == UpdateStatus.restartRequired;
     } catch (_) {
       return false;
     }
@@ -145,4 +156,45 @@ class Updates {
 
   /// Lo mismo que [label], leyendo la versión y la mejora del celular.
   static Future<String> versionLabel() async => label(await installedNumber(), await currentPatch());
+
+  // ---------- Lo más nuevo publicado (para no dejar pedir con una app vieja) ----------
+
+  /// version.json de la última versión de GitHub (lo pone .github/workflows/apk.yml):
+  /// la APK más nueva y el sello de la última mejora de cada APK.
+  static final latestAndroidUrl = Uri.parse('https://github.com/$repo/releases/latest/download/version.json');
+
+  /// Lo más nuevo publicado para Android, o null si no hay internet o no se pudo leer.
+  static Future<LatestAndroid?> latestAndroid() async {
+    try {
+      final res = await http.get(latestAndroidUrl).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return null;
+      return LatestAndroid.fromJson(jsonDecode(res.body));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sello de la versión web publicada (codigo.json, lo pone .github/workflows/web.yml).
+  /// Null si no se pudo leer. Solo en la versión web.
+  static Future<int?> latestWebCode() async {
+    try {
+      final url = Uri.base.resolve('/codigo.json?v=${DateTime.now().millisecondsSinceEpoch}');
+      final res = await http.get(url).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return null;
+      return parseWebCode(jsonDecode(res.body));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Lo que la app le dice al servidor al pedir, para que revise que está al día
+  /// (functions/index.js → faltaActualizar).
+  static Future<Map<String, Object>> appInfo() async {
+    if (kIsWeb) return {'codigo': kAppCode, 'web': true};
+    return {
+      'codigo': kAppCode,
+      'version': await installedNumber(),
+      'play': await installedFromPlay(),
+    };
+  }
 }
