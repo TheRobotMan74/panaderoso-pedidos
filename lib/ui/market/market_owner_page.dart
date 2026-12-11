@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../logic/flavors.dart';
 import '../../logic/market.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
@@ -76,7 +75,8 @@ class _LiveViewState extends State<_LiveView> {
       builder: (ctx) => AlertDialog(
         title: const Text('¿Cerrar el mercadito?'),
         content: Text(
-          'Vendiste ${money(s.total)} (${s.pieces} ${s.pieces == 1 ? 'pieza' : 'piezas'}).'
+          'Vendiste ${money(s.total)} (${s.sold} ${s.sold == 1 ? 'pieza' : 'piezas'}).'
+          '${s.gifts > 0 ? ' Regalaste ${s.gifts}.' : ''}'
           '${s.left > 0 ? ' Sobraron ${s.left}.' : ''}\n\n'
           'La tablet deja de vender y todo queda en el Historial.'
           '${s.pending > 0 ? '\n\nOjo: hay ${s.pending} ventas en este celular que todavía no se suben; '
@@ -209,7 +209,8 @@ class _LiveViewState extends State<_LiveView> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Cancelar esta venta?'),
-        content: Text('${itemsLabel(s.items)} · ${money(s.total)}\n\nSus panes vuelven a estar disponibles.'),
+        content: Text(
+            '${saleItemsLabel(s.items)} · ${saleTotalLabel(s)}\n\nSus panes vuelven a estar disponibles.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
@@ -278,6 +279,12 @@ class _LiveCard extends StatelessWidget {
               _Chip(icon: Icons.payments_rounded, text: 'Efectivo ${money(s.cash)}'),
               if (s.transfer > 0)
                 _Chip(icon: Icons.phone_iphone_rounded, text: 'Transferencia ${money(s.transfer)}'),
+              if (s.gifts > 0) _Chip(icon: Icons.card_giftcard_rounded, text: '${s.gifts} de regalo'),
+              if (s.discounted > 0)
+                _Chip(
+                  icon: Icons.edit_rounded,
+                  text: '${s.discounted} a otro precio',
+                ),
             ],
           ),
         ],

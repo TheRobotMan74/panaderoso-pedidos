@@ -89,12 +89,61 @@ Map<String, int> remainingByUnit(List<MarketUnit> units, Iterable<MarketSale> sa
   return {for (final u in units) u.key: (u.brought - (sold[u.key] ?? 0)).clamp(0, 1 << 30)};
 }
 
+/// Marca de las piezas regaladas en el mercadito (campo "regalo" del renglón).
+const marketGift = 'mercadito';
+
+/// Un renglón de la cuenta: un botón, cuántas piezas, cuántas de esas van de
+/// regalo y a qué precio se cobran las demás.
+class TicketLine {
+  final MarketUnit unit;
+  final int qty;
+
+  /// De [qty], cuántas se regalan.
+  final int gifts;
+
+  /// Precio por pieza de las que sí se cobran (el normal o el que se puso).
+  final double price;
+
+  const TicketLine(this.unit, this.qty, {this.gifts = 0, required this.price});
+
+  int get paid => qty - gifts;
+
+  double get total => price * paid;
+
+  /// Lo que valían a precio normal.
+  double get listTotal => unit.price * qty;
+
+  bool get specialPrice => price != unit.price && paid > 0;
+
+  /// Algo se regala o se cobra a otro precio.
+  bool get special => gifts > 0 || specialPrice;
+}
+
+/// Precios rápidos para cobrar una pieza más barata: el normal y $5 y $10 menos
+/// (30 → 30, 25, 20). El dueño puede poner cualquier otro.
+List<double> quickPrices(double normal) => [
+      for (final p in [normal, normal - 5, normal - 10])
+        if (p > 0) p,
+    ];
+
 /// La cuenta que se está armando en la caja. Recuerda el orden en que se
 /// tocaron los panes, para que la lista se lea como se fue pidiendo.
+///
+/// Cada botón puede llevar piezas de regalo y un precio especial (para darse a
+/// conocer en el mercadito): siguen saliendo de lo que llevas, pero no se
+/// cobran (o se cobran a ese precio).
 class MarketTicket extends ChangeNotifier {
   final Map<String, int> _qty = {};
+  final Map<String, int> _gift = {};
+  final Map<String, double> _price = {};
 
   int qtyOf(String key) => _qty[key] ?? 0;
+
+  /// Cuántas piezas de ese botón van de regalo.
+  int giftsOf(String key) => (_gift[key] ?? 0).clamp(0, qtyOf(key));
+
+  /// Precio especial por pieza de ese botón (null = el normal).
+  double? priceOf(String key) => _price[key];
 
   bool get isEmpty => _qty.isEmpty;
 
@@ -102,6 +151,12 @@ class MarketTicket extends ChangeNotifier {
   Iterable<String> get keys => _qty.keys;
 
   int get pieces => _qty.values.fold(0, (a, b) => a + b);
+
+  /// Piezas de regalo en toda la cuenta.
+  int get gifts => _qty.keys.fold(0, (s, k) => s + giftsOf(k));
+
+  /// Hay algo regalado o con otro precio.
+  bool get hasSpecial => gifts > 0 || _price.isNotEmpty;
 
   /// Agrega una pieza si todavía hay ([left] = lo que queda de ese botón).
   /// Regresa false si ya no alcanza.
@@ -115,16 +170,62 @@ class MarketTicket extends ChangeNotifier {
   void remove(String key) {
     final n = qtyOf(key) - 1;
     if (n <= 0) {
-      _qty.remove(key);
+      _drop(key);
     } else {
       _qty[key] = n;
+      _fitGift(key);
     }
     notifyListeners();
   }
 
+  void _drop(String key) {
+    _qty.remove(key);
+    _gift.remove(key);
+    _price.remove(key);
+  }
+
+  /// Si quitan piezas, las de regalo nunca son más que las que hay.
+  void _fitGift(String key) {
+    final g = _gift[key];
+    if (g != null && g > qtyOf(key)) _gift[key] = qtyOf(key);
+  }
+
+  /// Cuántas piezas de ese botón se regalan (de 0 a las que hay en la cuenta).
+  void setGifts(String key, int n) {
+    final v = n.clamp(0, qtyOf(key));
+    if (v == giftsOf(key)) return;
+    if (v == 0) {
+      _gift.remove(key);
+    } else {
+      _gift[key] = v;
+    }
+    notifyListeners();
+  }
+
+  /// Precio por pieza de ese botón. Null (o el mismo que el normal) = el normal.
+  void setPrice(String key, double? price, {required double normal}) {
+    final before = _price[key];
+    if (price == null || price == normal || price < 0) {
+      _price.remove(key);
+    } else {
+      _price[key] = price;
+    }
+    if (before != _price[key]) notifyListeners();
+  }
+
+  /// Todo vuelve al precio normal, sin regalos.
+  void resetSpecial() {
+    if (!hasSpecial) return;
+    _gift.clear();
+    _price.clear();
+    notifyListeners();
+  }
+
   void clear() {
-    if (_qty.isEmpty) return;
+    if (_qty.isEmpty && !hasSpecial) return;
     _qty.clear();
+    _gift.clear();
+    _price.clear();
     notifyListeners();
   }
 
@@ -137,9 +238,10 @@ class MarketTicket extends ChangeNotifier {
       if (_qty[k]! > max) {
         changed = true;
         if (max <= 0) {
-          _qty.remove(k);
+          _drop(k);
         } else {
           _qty[k] = max;
+          _fitGift(k);
         }
       }
     }
@@ -148,38 +250,71 @@ class MarketTicket extends ChangeNotifier {
   }
 
   /// Renglones de la cuenta (botón y piezas), en el orden en que se pidieron.
-  List<(MarketUnit, int)> lines(List<MarketUnit> units) {
+  List<(MarketUnit, int)> lines(List<MarketUnit> units) => [
+        for (final l in ticketLines(units)) (l.unit, l.qty),
+      ];
+
+  /// Renglones con sus regalos y su precio, en el orden en que se pidieron.
+  /// Con [allGift] todo va de regalo (se escogió "Regalo" al cobrar).
+  List<TicketLine> ticketLines(List<MarketUnit> units, {bool allGift = false}) {
     final byKey = {for (final u in units) u.key: u};
     return [
       for (final e in _qty.entries)
-        if (byKey[e.key] case final u?) (u, e.value),
+        if (byKey[e.key] case final u?)
+          TicketLine(
+            u,
+            e.value,
+            gifts: allGift ? e.value : giftsOf(e.key),
+            price: _price[e.key] ?? u.price,
+          ),
     ];
   }
 
-  double total(List<MarketUnit> units) => lines(units).fold(0.0, (s, l) => s + l.$1.price * l.$2);
+  double total(List<MarketUnit> units, {bool allGift = false}) =>
+      ticketLines(units, allGift: allGift).fold(0.0, (s, l) => s + l.total);
+
+  /// Lo que valdría la cuenta a precio normal.
+  double listTotal(List<MarketUnit> units) => ticketLines(units).fold(0.0, (s, l) => s + l.listTotal);
 
   /// La venta como renglones de pedido: un renglón por pan, con sus sabores juntos
   /// ("3 Donas: 2 Chocolate, 1 Caramelo"), igual que en los pedidos a domicilio.
-  List<OrderItem> toItems(List<MarketUnit> units) {
+  /// Lo regalado y lo que lleva otro precio van en su propio renglón, con su
+  /// precio normal en `listPrice` (para Ventas y Ganancia).
+  List<OrderItem> toItems(List<MarketUnit> units, {bool allGift = false}) {
     final order = <String>[];
     final qty = <String, int>{};
     final flavors = <String, Map<String, int>>{};
     final itemOf = <String, MarketItem>{};
-    for (final (u, n) in lines(units)) {
+    final priceOf = <String, double>{};
+    final giftOf = <String, bool>{};
+    void put(MarketUnit u, int n, {required double price, required bool gift}) {
+      if (n <= 0) return;
       final id = u.item.productId;
-      if (!itemOf.containsKey(id)) order.add(id);
-      itemOf[id] = u.item;
-      qty.update(id, (v) => v + n, ifAbsent: () => n);
-      if (u.flavor.isNotEmpty) (flavors[id] ??= {})[u.flavor] = n;
+      final k = '$id|${gift ? 'regalo' : price}';
+      if (!itemOf.containsKey(k)) order.add(k);
+      itemOf[k] = u.item;
+      priceOf[k] = gift ? 0 : price;
+      giftOf[k] = gift;
+      qty.update(k, (v) => v + n, ifAbsent: () => n);
+      if (u.flavor.isNotEmpty) {
+        (flavors[k] ??= {}).update(u.flavor, (v) => v + n, ifAbsent: () => n);
+      }
+    }
+
+    for (final l in ticketLines(units, allGift: allGift)) {
+      put(l.unit, l.paid, price: l.price, gift: false);
+      put(l.unit, l.gifts, price: 0, gift: true);
     }
     return [
-      for (final id in order)
+      for (final k in order)
         OrderItem(
-          productId: id,
-          name: itemOf[id]!.name,
-          price: itemOf[id]!.price,
-          qty: qty[id]!,
-          flavors: flavors[id],
+          productId: itemOf[k]!.productId,
+          name: itemOf[k]!.name,
+          price: priceOf[k]!,
+          qty: qty[k]!,
+          flavors: flavors[k],
+          gift: giftOf[k]! ? marketGift : null,
+          listPrice: giftOf[k]! || priceOf[k] != itemOf[k]!.price ? itemOf[k]!.price : null,
         ),
     ];
   }
@@ -187,8 +322,10 @@ class MarketTicket extends ChangeNotifier {
 
 /// Totales de un mercadito (o de varios, en el Historial).
 class MarketSummary {
-  /// Ventas hechas (sin las canceladas).
+  /// Ventas hechas (sin las canceladas), también las que fueron solo regalo.
   final int sales;
+
+  /// Todas las piezas que salieron (vendidas y regaladas).
   final int pieces;
 
   /// Piezas que llevaste (solo si se le pasan los mercaditos).
@@ -200,6 +337,14 @@ class MarketSummary {
   /// Ventas que siguen en la tablet esperando señal para subirse.
   final int pending;
 
+  /// Piezas regaladas, y lo que valían a precio normal.
+  final int gifts;
+  final double giftValue;
+
+  /// Piezas vendidas a otro precio, y cuánto menos se cobró por ellas.
+  final int discounted;
+  final double discount;
+
   const MarketSummary({
     this.sales = 0,
     this.pieces = 0,
@@ -208,13 +353,20 @@ class MarketSummary {
     this.cash = 0,
     this.transfer = 0,
     this.pending = 0,
+    this.gifts = 0,
+    this.giftValue = 0,
+    this.discounted = 0,
+    this.discount = 0,
   });
 
   int get left => (brought - pieces).clamp(0, 1 << 30);
 
+  /// Piezas que sí se cobraron.
+  int get sold => pieces - gifts;
+
   factory MarketSummary.of(Iterable<MarketSale> sales, {Iterable<Market> markets = const []}) {
-    var n = 0, pieces = 0, pending = 0;
-    double total = 0, cash = 0, transfer = 0;
+    var n = 0, pieces = 0, pending = 0, gifts = 0, discounted = 0;
+    double total = 0, cash = 0, transfer = 0, giftValue = 0, discount = 0;
     for (final s in sales) {
       if (s.pending) pending++;
       if (s.cancelled) continue;
@@ -226,6 +378,15 @@ class MarketSummary {
       } else {
         transfer += s.total;
       }
+      for (final it in s.items) {
+        if (it.isGift) {
+          gifts += it.qty;
+          giftValue += it.listTotal;
+        } else if (it.specialPrice) {
+          discounted += it.qty;
+          discount += it.listTotal - it.total;
+        }
+      }
     }
     return MarketSummary(
       sales: n,
@@ -235,6 +396,10 @@ class MarketSummary {
       cash: cash,
       transfer: transfer,
       pending: pending,
+      gifts: gifts,
+      giftValue: giftValue,
+      discounted: discounted,
+      discount: discount,
     );
   }
 }

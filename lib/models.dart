@@ -370,6 +370,10 @@ class OrderItem {
   /// viejas de la app). Ver logic/flavors.dart.
   final Map<String, int>? flavors;
 
+  /// Precio normal de la pieza cuando en el mercadito se regaló o se vendió a
+  /// otro precio (campo "precioLista"). Null = se cobró el precio normal.
+  final double? listPrice;
+
   const OrderItem({
     required this.productId,
     required this.name,
@@ -377,11 +381,18 @@ class OrderItem {
     required this.qty,
     this.gift,
     this.flavors,
+    this.listPrice,
   });
 
   bool get isGift => gift != null;
 
   double get total => price * qty;
+
+  /// Se vendió a un precio distinto del normal (sin contar los regalos).
+  bool get specialPrice => !isGift && listPrice != null && listPrice != price;
+
+  /// Lo que valían estas piezas a precio normal.
+  double get listTotal => (listPrice ?? price) * qty;
 
   factory OrderItem.fromMap(Map<String, dynamic> m) => OrderItem(
         productId: m['productId'] as String? ?? '',
@@ -390,6 +401,7 @@ class OrderItem {
         qty: (m['qty'] as num?)?.toInt() ?? 0,
         gift: m['regalo'] as String?,
         flavors: m['sabores'] is Map ? _intMap(m['sabores']) : null,
+        listPrice: (m['precioLista'] as num?)?.toDouble(),
       );
 
   Map<String, dynamic> toMap() => {
@@ -398,6 +410,14 @@ class OrderItem {
         'price': price,
         'qty': qty,
         if (flavors != null && flavors!.isNotEmpty) 'sabores': flavors,
+      };
+
+  /// Como [toMap], pero con el regalo y el precio normal: para las ventas del
+  /// mercadito, que la tablet guarda directo (los pedidos los arma el servidor).
+  Map<String, dynamic> toSaleMap() => {
+        ...toMap(),
+        if (gift != null) 'regalo': gift,
+        if (listPrice != null) 'precioLista': listPrice,
       };
 }
 
@@ -1166,6 +1186,15 @@ class MarketSale {
   });
 
   int get pieces => items.fold(0, (s, i) => s + i.qty);
+
+  /// Piezas que se regalaron en esta venta.
+  int get gifts => items.where((i) => i.isGift).fold(0, (s, i) => s + i.qty);
+
+  /// Todo fue regalo (no se cobró nada).
+  bool get isGift => items.isNotEmpty && items.every((i) => i.isGift);
+
+  /// Algo se regaló o se dio a otro precio.
+  bool get special => items.any((i) => i.isGift || i.specialPrice);
 
   double? get change => received == null ? null : received! - total;
 

@@ -8,7 +8,7 @@ import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
 import '../format.dart';
-import '../market/market_pos_page.dart' show MarketSaleTile;
+import '../market/market_pos_page.dart' show MarketSaleTile, marketPromoLabel, saleItemsLabel, saleTotalLabel;
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -253,7 +253,8 @@ class _SummaryCard extends StatelessWidget {
                   text: '${mk.sales} ${mk.sales == 1 ? 'venta' : 'ventas'} en mercadito',
                 ),
               _Stat(icon: Icons.bakery_dining_rounded, text: '$pieces ${pieces == 1 ? 'pieza' : 'piezas'}'),
-              if (s.giftPieces > 0) _Stat(icon: Icons.card_giftcard_rounded, text: '${s.giftPieces} regaladas'),
+              if (s.giftPieces + mk.gifts > 0)
+                _Stat(icon: Icons.card_giftcard_rounded, text: '${s.giftPieces + mk.gifts} regaladas'),
             ],
           ),
           const SizedBox(height: 12),
@@ -432,7 +433,7 @@ class _MarketCard extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Cancelar esta venta?'),
-        content: Text('${itemsLabel(v.items)} · ${money(v.total)}\n\nYa no cuenta en lo vendido.'),
+        content: Text('${saleItemsLabel(v.items)} · ${saleTotalLabel(v)}\n\nYa no cuenta en lo vendido.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
@@ -485,6 +486,11 @@ class _MarketCard extends StatelessWidget {
               'Efectivo ${money(s.cash)} · Transferencia ${money(s.transfer)}',
               style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
             ),
+            if (s.gifts > 0 || s.discounted > 0)
+              Text(
+                marketPromoLabel(s),
+                style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
+              ),
             if (sorted.isNotEmpty) const Divider(height: 18),
             for (final v in sorted)
               MarketSaleTile(sale: v, onCancel: v.cancelled ? null : () => _cancel(context, v)),
