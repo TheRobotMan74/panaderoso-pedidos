@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/repo.dart';
+import 'password_field.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -138,15 +139,9 @@ class _LoginPageState extends State<LoginPage> {
                               ),
                             ),
                             const SizedBox(height: 12),
-                            TextField(
+                            PasswordField(
                               controller: _password,
-                              obscureText: true,
-                              autofillHints: const [AutofillHints.password],
                               onSubmitted: (_) => _busy ? null : _submit(),
-                              decoration: const InputDecoration(
-                                labelText: 'Contraseña',
-                                prefixIcon: Icon(Icons.lock_outline_rounded),
-                              ),
                             ),
                             if (_error != null) ...[
                               const SizedBox(height: 12),
