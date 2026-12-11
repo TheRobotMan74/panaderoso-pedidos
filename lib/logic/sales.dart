@@ -250,9 +250,19 @@ class SalesStats {
   /// Clientes que recibieron pedido, del que más compró al que menos.
   final List<CustomerSales> customers;
 
-  /// Piezas de pan que llevaste a los mercaditos del periodo, y cuántas de esas se vendieron.
+  /// Piezas de pan que llevaste a los mercaditos del periodo, y cuántas de esas
+  /// salieron (vendidas o regaladas).
   final int marketBrought;
   final int marketSold;
+
+  /// Piezas de pan regaladas en el mercadito, y lo que valían a precio normal.
+  final int marketGifts;
+  final double marketGiftValue;
+
+  /// Piezas del mercadito vendidas a otro precio, y cuánto menos se cobró
+  /// (negativo si se cobró más).
+  final int marketDiscounted;
+  final double marketDiscount;
   final int markets;
 
   const SalesStats({
@@ -281,6 +291,10 @@ class SalesStats {
     this.customers = const [],
     this.marketBrought = 0,
     this.marketSold = 0,
+    this.marketGifts = 0,
+    this.marketGiftValue = 0,
+    this.marketDiscounted = 0,
+    this.marketDiscount = 0,
     this.markets = 0,
   });
 
@@ -454,8 +468,8 @@ class SalesStats {
     }
 
     // Mercadito.
-    double market = 0;
-    var nSales = 0;
+    double market = 0, mGiftValue = 0, mDiscount = 0;
+    var nSales = 0, mGifts = 0, mDiscounted = 0;
     final soldByMarket = <String, int>{};
     for (final s in sales) {
       if (s.cancelled || !period.contains(s.date)) continue;
@@ -480,6 +494,14 @@ class SalesStats {
       dayPieces.update(date, (v) => v + p, ifAbsent: () => p);
       for (final it in s.items) {
         addItem(it);
+        if (isMarketExtra(it.productId)) continue;
+        if (it.isGift) {
+          mGifts += it.qty;
+          mGiftValue += it.listTotal;
+        } else if (it.specialPrice) {
+          mDiscounted += it.qty;
+          mDiscount += it.listTotal - it.total;
+        }
       }
     }
     var brought = 0, broughtSold = 0, nMarkets = 0;
@@ -547,7 +569,7 @@ class SalesStats {
       orders: nOrders,
       marketSales: nSales,
       pieces: pieces,
-      giftPieces: gifts,
+      giftPieces: gifts + mGifts,
       shipping: shipping,
       cash: cash,
       transfer: transfer,
@@ -584,6 +606,10 @@ class SalesStats {
       customers: customers,
       marketBrought: brought,
       marketSold: broughtSold,
+      marketGifts: mGifts,
+      marketGiftValue: mGiftValue,
+      marketDiscounted: mDiscounted,
+      marketDiscount: mDiscount,
       markets: nMarkets,
     );
   }

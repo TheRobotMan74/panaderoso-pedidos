@@ -346,7 +346,7 @@ class ProfitStats {
   /// Insumos de todas las piezas que salieron y tienen costo (también las regaladas y el café).
   final double ingredients;
 
-  /// De esos insumos, los de las piezas regaladas (lealtad y bienvenida).
+  /// De esos insumos, los de las piezas regaladas (lealtad, bienvenida y mercadito).
   final double giftIngredients;
   final int giftPieces;
 

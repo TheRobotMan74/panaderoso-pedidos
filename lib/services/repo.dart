@@ -898,7 +898,7 @@ class Repo {
       _marketSales.doc(id).set({
         'marketId': market.id,
         'date': market.date,
-        'items': [for (final i in items) i.toMap()],
+        'items': [for (final i in items) i.toSaleMap()],
         'pieces': items.fold<int>(0, (s, i) => s + i.qty),
         'total': total,
         'paymentMethod': pay.name,

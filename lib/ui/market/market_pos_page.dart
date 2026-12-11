@@ -219,7 +219,7 @@ class MarketPosView extends StatefulWidget {
 }
 
 class _MarketPosViewState extends State<MarketPosView> {
-  ({String id, double total, double? change})? _thanks;
+  ({String id, double total, double? change, bool gift})? _thanks;
   Timer? _thanksTimer;
   bool _fitting = false;
 
@@ -234,15 +234,21 @@ class _MarketPosViewState extends State<MarketPosView> {
   Future<void> _charge(List<MarketUnit> units) async {
     final t = widget.ticket;
     if (t.isEmpty) return;
-    final total = t.total(units);
-    final r = await showMarketPayDialog(context, total: total, pieces: t.pieces, config: widget.config);
-    if (r == null || !mounted) return;
-    final items = t.toItems(units);
+    final r = await showMarketPayDialog(context, ticket: t, units: units, config: widget.config);
+    if (r == null || !mounted || t.isEmpty) return;
+    // Lo regalado (o todo, si se escogió "Regalo") sale de lo que llevas pero no se cobra.
+    final total = t.total(units, allGift: r.gift);
+    final items = t.toItems(units, allGift: r.gift);
     if (items.isEmpty) return;
     final id = widget.onSell(items, total, r.pay, r.received);
     t.clear();
     HapticFeedback.mediumImpact();
-    setState(() => _thanks = (id: id, total: total, change: r.received == null ? null : r.received! - total));
+    setState(() => _thanks = (
+          id: id,
+          total: total,
+          change: r.received == null ? null : r.received! - total,
+          gift: total == 0,
+        ));
     _thanksTimer?.cancel();
     _thanksTimer = Timer(const Duration(milliseconds: 3200), () {
       if (mounted) setState(() => _thanks = null);
@@ -359,6 +365,7 @@ class _MarketPosViewState extends State<MarketPosView> {
                             key: ValueKey(_thanks!.id),
                             total: _thanks!.total,
                             change: _thanks!.change,
+                            gift: _thanks!.gift,
                             onClose: () => setState(() => _thanks = null),
                             onUndo: _undoLast,
                           ),
@@ -904,8 +911,10 @@ class _TicketBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final lines = ticket.lines(units);
+    final lines = ticket.ticketLines(units);
     final total = ticket.total(units);
+    final listTotal = ticket.listTotal(units);
+    final gifts = ticket.gifts;
     final pieces = ticket.pieces;
     final list = lines.isEmpty
         ? Center(
@@ -929,10 +938,9 @@ class _TicketBody extends StatelessWidget {
             itemCount: lines.length,
             separatorBuilder: (_, _) => const Divider(height: 1, indent: 64),
             itemBuilder: (context, i) => _TicketLine(
-              unit: lines[i].$1,
-              qty: lines[i].$2,
-              onAdd: () => ticket.add(lines[i].$1.key, left: 1 << 30),
-              onRemove: () => ticket.remove(lines[i].$1.key),
+              line: lines[i],
+              onAdd: () => ticket.add(lines[i].unit.key, left: 1 << 30),
+              onRemove: () => ticket.remove(lines[i].unit.key),
             ),
           );
     return Padding(
@@ -967,17 +975,34 @@ class _TicketBody extends StatelessWidget {
                   children: [
                     Text('Total', style: theme.textTheme.titleMedium!.copyWith(color: Pan.canela)),
                     AnimatedCount(
-                      pieces == 0 ? 'Sin panes' : '$pieces ${pieces == 1 ? 'pieza' : 'piezas'}',
+                      pieces == 0
+                          ? 'Sin panes'
+                          : '$pieces ${pieces == 1 ? 'pieza' : 'piezas'}'
+                              '${gifts > 0 ? ' · 🎁 $gifts de regalo' : ''}',
                       alignment: Alignment.centerLeft,
                       style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
               ),
-              AnimatedCount(
-                money(total),
-                alignment: Alignment.centerRight,
-                style: theme.textTheme.displaySmall!.copyWith(color: Pan.caramelo, fontSize: 44),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (listTotal != total)
+                    Text(
+                      money(listTotal),
+                      style: theme.textTheme.bodyMedium!.copyWith(
+                        color: Pan.canela,
+                        decoration: TextDecoration.lineThrough,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  AnimatedCount(
+                    money(total),
+                    alignment: Alignment.centerRight,
+                    style: theme.textTheme.displaySmall!.copyWith(color: Pan.caramelo, fontSize: 44),
+                  ),
+                ],
               ),
             ],
           ),
@@ -994,16 +1019,17 @@ class _TicketBody extends StatelessWidget {
 }
 
 class _TicketLine extends StatelessWidget {
-  final MarketUnit unit;
-  final int qty;
+  final TicketLine line;
   final VoidCallback onAdd;
   final VoidCallback onRemove;
-  const _TicketLine({required this.unit, required this.qty, required this.onAdd, required this.onRemove});
+  const _TicketLine({required this.line, required this.onAdd, required this.onRemove});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final unit = line.unit;
     final emoji = unit.flavor.isEmpty ? productArt(unit.item.name).$1 : flavorEmoji(unit.flavor);
+    final small = theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -1022,16 +1048,31 @@ class _TicketLine extends StatelessWidget {
               children: [
                 Text(unit.item.name,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
-                Text(
-                  [if (unit.flavor.isNotEmpty) unit.flavor, money(unit.price * qty)].join(' · '),
-                  maxLines: 1,
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: [
+                      if (unit.flavor.isNotEmpty) unit.flavor,
+                      if (line.gifts > 0) line.paid == 0 ? '🎁 De regalo' : '🎁 ${line.gifts} de regalo',
+                      if (line.specialPrice) '${money(line.price)} c/u',
+                      '',
+                    ].join(' · ')),
+                    if (line.special)
+                      TextSpan(
+                        text: money(line.listTotal),
+                        style: const TextStyle(decoration: TextDecoration.lineThrough, color: Pan.canela),
+                      ),
+                    if (line.special) const TextSpan(text: ' '),
+                    TextSpan(text: money(line.total)),
+                  ]),
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
+                  style: small,
                 ),
               ],
             ),
           ),
-          QtyStepper(qty: qty, size: 36, onAdd: onAdd, onRemove: onRemove),
+          QtyStepper(qty: line.qty, size: 36, onAdd: onAdd, onRemove: onRemove),
         ],
       ),
     );
@@ -1145,67 +1186,99 @@ class _TicketBar extends StatelessWidget {
 // Cobrar
 // ---------------------------------------------------------------------------
 
-/// Cómo pagó y con cuánto (efectivo). Null = se regresó sin cobrar.
-Future<({MarketPay pay, double? received})?> showMarketPayDialog(
+/// Cómo pagó y con cuánto (efectivo), o si fue regalo. Null = se regresó sin cobrar.
+///
+/// Desde aquí también se regalan piezas o se cobran a otro precio (cambia la
+/// cuenta [ticket], así que el total se ve al momento).
+Future<({MarketPay pay, double? received, bool gift})?> showMarketPayDialog(
   BuildContext context, {
-  required double total,
-  required int pieces,
+  required MarketTicket ticket,
+  required List<MarketUnit> units,
   AppConfig? config,
 }) =>
-    showDialog<({MarketPay pay, double? received})>(
+    showDialog<({MarketPay pay, double? received, bool gift})>(
       context: context,
-      builder: (_) => _PayDialog(total: total, pieces: pieces, config: config),
+      builder: (_) => _PayDialog(ticket: ticket, units: units, config: config),
     );
 
+/// Cómo se cobra: efectivo, transferencia o regalo (no se cobra nada).
+enum _Cobro { efectivo, transferencia, regalo }
+
 class _PayDialog extends StatefulWidget {
-  final double total;
-  final int pieces;
+  final MarketTicket ticket;
+  final List<MarketUnit> units;
   final AppConfig? config;
-  const _PayDialog({required this.total, required this.pieces, this.config});
+  const _PayDialog({required this.ticket, required this.units, this.config});
 
   @override
   State<_PayDialog> createState() => _PayDialogState();
 }
 
 class _PayDialogState extends State<_PayDialog> {
-  MarketPay _pay = MarketPay.efectivo;
+  _Cobro _cobro = _Cobro.efectivo;
 
   /// Con cuánto pagó (null = exacto).
   int? _received;
 
-  double? get _change => _received == null ? null : _received! - widget.total;
+  MarketTicket get _t => widget.ticket;
 
-  Future<void> _other() async {
-    final c = TextEditingController();
-    final v = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('¿Con cuánto paga?'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-          decoration: const InputDecoration(prefixText: r'$ '),
-          onSubmitted: (s) => Navigator.pop(ctx, int.tryParse(s)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, int.tryParse(c.text)), child: const Text('Listo')),
-        ],
-      ),
-    );
-    if (v == null || !mounted) return;
-    setState(() => _received = v < widget.total ? null : v);
-  }
+  bool get _gift => _cobro == _Cobro.regalo;
+
+  double get _total => _t.total(widget.units, allGift: _gift);
 
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
+    // Si ya todo venía de regalo, se cobra como regalo.
+    if (_t.total(widget.units) == 0) _cobro = _Cobro.regalo;
+  }
+
+  Future<void> _other() async {
+    final v = await _askAmount(context, title: '¿Con cuánto paga?');
+    if (v == null || !mounted) return;
+    setState(() => _received = v < _total ? null : v);
+  }
+
+  Future<void> _special() async {
+    await showMarketSpecialSheet(context, ticket: _t, units: widget.units);
+    if (!mounted) return;
+    setState(() {
+      _received = null;
+      // Todo quedó de regalo: no hay nada que cobrar.
+      if (_t.total(widget.units) == 0) {
+        _cobro = _Cobro.regalo;
+      } else if (_cobro == _Cobro.regalo) {
+        _cobro = _Cobro.efectivo;
+      }
+    });
+  }
+
+  void _choose(_Cobro c) => setState(() {
+        _cobro = c;
+        _received = null;
+      });
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _t, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final theme = Theme.of(context);
-    final options = cashOptions(widget.total);
+    final total = _total;
+    final listTotal = _t.listTotal(widget.units);
+    final pieces = _t.pieces;
+    final gifts = _gift ? pieces : _t.gifts;
+    final options = cashOptions(total);
     final cfg = widget.config;
-    final change = _change;
+    final change = _received == null ? null : _received! - total;
     final short = MediaQuery.sizeOf(context).height < 640;
+    final special = _gift || _t.hasSpecial;
+    Widget choice(_Cobro c) => _PayChoice(
+          emoji: const ['💵', '📲', '🎁'][c.index],
+          label: const ['Efectivo', 'Transferencia', 'Regalo'][c.index],
+          selected: _cobro == c,
+          onTap: () => _choose(c),
+        );
     return Dialog(
       insetPadding: const EdgeInsets.all(20),
       child: ConstrainedBox(
@@ -1217,12 +1290,13 @@ class _PayDialogState extends State<_PayDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Total · ${widget.pieces} ${widget.pieces == 1 ? 'pieza' : 'piezas'}',
+                'Total · $pieces ${pieces == 1 ? 'pieza' : 'piezas'}'
+                '${gifts > 0 && !_gift ? ' · 🎁 $gifts de regalo' : ''}',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium!.copyWith(color: Pan.canela),
               ),
               Text(
-                money(widget.total),
+                money(total),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.displayMedium!.copyWith(
                   fontFamily: 'Fraunces',
@@ -1230,93 +1304,129 @@ class _PayDialogState extends State<_PayDialog> {
                   color: Pan.caramelo,
                 ),
               ),
-              SizedBox(height: short ? 10 : 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: _PayChoice(
-                      emoji: '💵',
-                      label: 'Efectivo',
-                      selected: _pay == MarketPay.efectivo,
-                      onTap: () => setState(() => _pay = MarketPay.efectivo),
-                    ),
+              if (special && listTotal != total)
+                Text(
+                  'Precio normal ${money(listTotal)}',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                    color: Pan.canela,
+                    fontWeight: FontWeight.w700,
+                    decoration: TextDecoration.lineThrough,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _PayChoice(
-                      emoji: '📲',
-                      label: 'Transferencia',
-                      selected: _pay == MarketPay.transferencia,
-                      onTap: () => setState(() => _pay = MarketPay.transferencia),
-                    ),
+                ),
+              // Con "Regalo" ya no hay precio que cambiar.
+              if (_gift)
+                const SizedBox(height: 8)
+              else
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _special,
+                    icon: const Icon(Icons.edit_rounded, size: 18),
+                    label:
+                        Text(_t.hasSpecial ? 'Cambiar regalos o precio' : 'Regalar algunas o cambiar precio'),
                   ),
-                ],
+                ),
+              SizedBox(height: short ? 4 : 8),
+              LayoutBuilder(
+                builder: (context, c) => c.maxWidth >= 480
+                    ? Row(
+                        children: [
+                          Expanded(child: choice(_Cobro.efectivo)),
+                          const SizedBox(width: 10),
+                          Expanded(child: choice(_Cobro.transferencia)),
+                          const SizedBox(width: 10),
+                          Expanded(child: choice(_Cobro.regalo)),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: choice(_Cobro.efectivo)),
+                              const SizedBox(width: 12),
+                              Expanded(child: choice(_Cobro.transferencia)),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          choice(_Cobro.regalo),
+                        ],
+                      ),
               ),
               const SizedBox(height: 16),
               AnimatedSize(
                 duration: Motion.of(context, Motion.medio),
                 curve: Motion.curva,
                 alignment: Alignment.topCenter,
-                child: _pay == MarketPay.efectivo
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('¿Con cuánto paga?', style: theme.textTheme.titleSmall),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final o in options)
-                                _CashChip(
-                                  label: o == options.first ? 'Exacto' : money(o),
-                                  selected: o == options.first ? _received == null : _received == o,
-                                  onTap: () => setState(() => _received = o == options.first ? null : o),
-                                ),
-                              _CashChip(label: 'Otro', selected: false, onTap: _other),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          AnimatedSwitcher(
-                            duration: Motion.of(context, Motion.rapido),
-                            child: change == null || change <= 0
-                                ? const SizedBox(key: ValueKey('sin-cambio'), height: 0)
-                                : Container(
-                                    key: ValueKey(change),
-                                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                                    decoration: BoxDecoration(
-                                      color: Pan.salviaClara,
-                                      borderRadius: BorderRadius.circular(18),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const Icon(Icons.payments_rounded, color: Pan.salvia),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text('Su cambio',
-                                              style: theme.textTheme.titleMedium!
-                                                  .copyWith(color: const Color(0xFF2E4B24))),
-                                        ),
-                                        Text(
-                                          money(change),
-                                          style: theme.textTheme.headlineMedium!
-                                              .copyWith(color: const Color(0xFF2E4B24)),
-                                        ),
-                                      ],
-                                    ),
+                child: switch (_cobro) {
+                  _Cobro.regalo => _GiftBox(pieces: pieces, value: listTotal),
+                  _Cobro.transferencia => _BankBox(config: cfg),
+                  _Cobro.efectivo => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('¿Con cuánto paga?', style: theme.textTheme.titleSmall),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final o in options)
+                              _CashChip(
+                                label: o == options.first ? 'Exacto' : money(o),
+                                selected: o == options.first ? _received == null : _received == o,
+                                onTap: () => setState(() => _received = o == options.first ? null : o),
+                              ),
+                            _CashChip(label: 'Otro', selected: false, onTap: _other),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        AnimatedSwitcher(
+                          duration: Motion.of(context, Motion.rapido),
+                          child: change == null || change <= 0
+                              ? const SizedBox(key: ValueKey('sin-cambio'), height: 0)
+                              : Container(
+                                  key: ValueKey(change),
+                                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: Pan.salviaClara,
+                                    borderRadius: BorderRadius.circular(18),
                                   ),
-                          ),
-                        ],
-                      )
-                    : _BankBox(config: cfg),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.payments_rounded, color: Pan.salvia),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text('Su cambio',
+                                            style: theme.textTheme.titleMedium!
+                                                .copyWith(color: const Color(0xFF2E4B24))),
+                                      ),
+                                      Text(
+                                        money(change),
+                                        style: theme.textTheme.headlineMedium!
+                                            .copyWith(color: const Color(0xFF2E4B24)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
+                },
               ),
               const SizedBox(height: 18),
               HoneyButton(
-                label: _pay == MarketPay.efectivo ? 'Listo, cobrado' : 'Ya transfirió',
+                label: switch (_cobro) {
+                  _Cobro.efectivo => 'Listo, cobrado',
+                  _Cobro.transferencia => 'Ya transfirió',
+                  _Cobro.regalo => 'Listo, regalado',
+                },
                 icon: Icons.check_rounded,
                 onPressed: () => Navigator.pop(
                   context,
-                  (pay: _pay, received: _pay == MarketPay.efectivo ? _received?.toDouble() : null),
+                  (
+                    pay: _cobro == _Cobro.transferencia ? MarketPay.transferencia : MarketPay.efectivo,
+                    received: _cobro == _Cobro.efectivo ? _received?.toDouble() : null,
+                    gift: _gift,
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
@@ -1325,6 +1435,314 @@ class _PayDialogState extends State<_PayDialog> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Pide una cantidad en pesos (enteros). Null = canceló.
+Future<int?> _askAmount(BuildContext context, {required String title, String? helper}) {
+  final c = TextEditingController();
+  return showDialog<int>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: c,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+        decoration: InputDecoration(prefixText: r'$ ', helperText: helper, helperMaxLines: 2),
+        onSubmitted: (s) => Navigator.pop(ctx, int.tryParse(s)),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, int.tryParse(c.text)), child: const Text('Listo')),
+      ],
+    ),
+  );
+}
+
+/// "Regalo": no se cobra, pero sale de lo que llevas y se ve en Ventas.
+class _GiftBox extends StatelessWidget {
+  final int pieces;
+  final double value;
+  const _GiftBox({required this.pieces, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      decoration: BoxDecoration(color: Pan.mielClara, borderRadius: BorderRadius.circular(18)),
+      child: Row(
+        children: [
+          const Text('🎁', style: TextStyle(fontSize: 30)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  pieces == 1 ? 'Se regala sin cobrar' : 'Se regalan sin cobrar',
+                  style: theme.textTheme.titleMedium!.copyWith(color: Pan.tostado),
+                ),
+                Text(
+                  pieces == 1
+                      ? 'Sale de lo que llevas y en Ventas se ve como regalo'
+                          '${value > 0 ? ' (vale ${money(value)})' : ''}.'
+                      : 'Salen de lo que llevas y en Ventas se ven como regalo'
+                          '${value > 0 ? ' (valen ${money(value)})' : ''}.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Regalar algunas piezas o cobrarlas a otro precio
+// ---------------------------------------------------------------------------
+
+/// Hoja para regalar piezas de la cuenta o cobrarlas a otro precio. Cambia
+/// [ticket] directo (se ve al momento en la cuenta y en "Cobrar").
+Future<void> showMarketSpecialSheet(
+  BuildContext context, {
+  required MarketTicket ticket,
+  required List<MarketUnit> units,
+}) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.88, maxWidth: 640),
+          child: MarketSpecialSheet(ticket: ticket, units: units),
+        ),
+      ),
+    );
+
+class MarketSpecialSheet extends StatelessWidget {
+  final MarketTicket ticket;
+  final List<MarketUnit> units;
+  const MarketSpecialSheet({super.key, required this.ticket, required this.units});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: ticket,
+      builder: (context, _) {
+        final lines = ticket.ticketLines(units);
+        final total = ticket.total(units);
+        final listTotal = ticket.listTotal(units);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 14, 4),
+              child: Row(
+                children: [
+                  Expanded(child: Text('Regalar o cambiar precio', style: theme.textTheme.headlineSmall)),
+                  if (ticket.hasSpecial)
+                    TextButton(onPressed: ticket.resetSpecial, child: const Text('Todo normal')),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 6),
+              child: Text(
+                'Para darte a conocer: lo que regales o des más barato sale de lo que llevas '
+                'y en Ventas se ve aparte.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
+                itemCount: lines.length,
+                separatorBuilder: (_, _) => const Divider(height: 18),
+                itemBuilder: (context, i) => _SpecialLine(line: lines[i], ticket: ticket),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 6, 22, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Text('Total', style: theme.textTheme.titleMedium!.copyWith(color: Pan.canela)),
+                      ),
+                      if (listTotal != total) ...[
+                        Text(
+                          money(listTotal),
+                          style: theme.textTheme.bodyMedium!.copyWith(
+                            color: Pan.canela,
+                            fontWeight: FontWeight.w700,
+                            decoration: TextDecoration.lineThrough,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      AnimatedCount(
+                        money(total),
+                        alignment: Alignment.centerRight,
+                        style: theme.textTheme.headlineMedium!.copyWith(color: Pan.caramelo),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  HoneyButton(
+                    label: 'Listo',
+                    icon: Icons.check_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Un pan de la cuenta: a qué precio se cobra y cuántas van de regalo.
+class _SpecialLine extends StatelessWidget {
+  final TicketLine line;
+  final MarketTicket ticket;
+  const _SpecialLine({required this.line, required this.ticket});
+
+  Future<void> _otherPrice(BuildContext context) async {
+    final u = line.unit;
+    final v = await _askAmount(
+      context,
+      title: 'Precio por pieza',
+      helper: 'Normal ${money(u.price)}. Con \$0 se regalan todas.',
+    );
+    if (v == null) return;
+    if (v == 0) {
+      ticket.setPrice(u.key, null, normal: u.price);
+      ticket.setGifts(u.key, line.qty);
+    } else {
+      ticket.setPrice(u.key, v.toDouble(), normal: u.price);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final u = line.unit;
+    final key = u.key;
+    final emoji = u.flavor.isEmpty ? productArt(u.item.name).$1 : flavorEmoji(u.flavor);
+    final quick = quickPrices(u.price);
+    final custom = !quick.contains(line.price);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: Pan.crema, borderRadius: BorderRadius.circular(13)),
+              child: Text(emoji, style: const TextStyle(fontSize: 22)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(u.label,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                  Text(
+                    '${line.qty} ${line.qty == 1 ? 'pieza' : 'piezas'} · normal ${money(u.price)} c/u',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              line.paid == 0 ? 'Regalo' : money(line.total),
+              style: theme.textTheme.titleMedium!.copyWith(color: Pan.caramelo),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        AnimatedSize(
+          duration: Motion.of(context, Motion.rapido),
+          alignment: Alignment.topCenter,
+          child: line.paid == 0
+              ? const SizedBox(width: double.infinity)
+              : LayoutBuilder(builder: (context, c) {
+                  final label = Text(line.gifts > 0 ? 'Las demás a' : 'Cobrar a',
+                      style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700));
+                  final chips = Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final p in quick)
+                        _CashChip(
+                          label: money(p),
+                          selected: line.price == p,
+                          onTap: () => ticket.setPrice(key, p, normal: u.price),
+                        ),
+                      _CashChip(
+                        label: custom ? money(line.price) : 'Otro',
+                        selected: custom,
+                        onTap: () => _otherPrice(context),
+                      ),
+                    ],
+                  );
+                  // En el celular el texto va arriba, para que los precios quepan en un renglón.
+                  if (c.maxWidth < 440) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [label, const SizedBox(height: 6), chips],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      SizedBox(width: 92, child: label),
+                      Expanded(child: chips),
+                    ],
+                  );
+                }),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            const Text('🎁', style: TextStyle(fontSize: 20)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                line.gifts == 0
+                    ? 'De regalo: ninguna'
+                    : line.paid == 0
+                        ? 'De regalo: todas'
+                        : 'De regalo: ${line.gifts} de ${line.qty}',
+                style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            QtyStepper(
+              qty: line.gifts,
+              size: 36,
+              onAdd: () => ticket.setGifts(key, line.gifts + 1),
+              onRemove: () => ticket.setGifts(key, line.gifts - 1),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -1355,14 +1773,18 @@ class _PayChoice extends StatelessWidget {
             children: [
               Text(emoji, style: const TextStyle(fontSize: 22)),
               const SizedBox(width: 8),
+              // En el celular "Transferencia" se achica un poco en vez de cortarse.
               Flexible(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                    color: selected ? Pan.tostado : Pan.cacao,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      color: selected ? Pan.tostado : Pan.cacao,
+                    ),
                   ),
                 ),
               ),
@@ -1456,10 +1878,19 @@ class _BankBox extends StatelessWidget {
 class _ThanksOverlay extends StatelessWidget {
   final double total;
   final double? change;
+
+  /// No se cobró nada (fue regalo).
+  final bool gift;
   final VoidCallback onClose;
   final VoidCallback onUndo;
-  const _ThanksOverlay(
-      {super.key, required this.total, required this.change, required this.onClose, required this.onUndo});
+  const _ThanksOverlay({
+    super.key,
+    required this.total,
+    required this.change,
+    this.gift = false,
+    required this.onClose,
+    required this.onUndo,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1500,12 +1931,13 @@ class _ThanksOverlay extends StatelessWidget {
                     ),
                   )
                 else
-                  Text('Cobrado ${money(total)} ✓', style: theme.textTheme.titleMedium),
+                  Text(gift ? 'Regalo anotado 🎁' : 'Cobrado ${money(total)} ✓',
+                      style: theme.textTheme.titleMedium),
                 const SizedBox(height: 14),
                 TextButton.icon(
                   onPressed: onUndo,
                   icon: const Icon(Icons.history_rounded),
-                  label: const Text('Deshacer venta'),
+                  label: Text(gift ? 'Deshacer regalo' : 'Deshacer venta'),
                 ),
               ],
             ),
@@ -1615,7 +2047,8 @@ class MarketSalesSheet extends StatelessWidget {
                   Text('Ventas', style: theme.textTheme.headlineSmall),
                   Text(
                     '${s.sales} ${s.sales == 1 ? 'venta' : 'ventas'} · ${s.pieces} '
-                    '${s.pieces == 1 ? 'pieza' : 'piezas'} · ${money(s.total)}',
+                    '${s.pieces == 1 ? 'pieza' : 'piezas'} · ${money(s.total)}'
+                    '${s.gifts > 0 ? ' · 🎁 ${s.gifts} de regalo' : ''}',
                     style: theme.textTheme.bodySmall,
                   ),
                 ],
@@ -1651,7 +2084,8 @@ class MarketSalesSheet extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Cancelar esta venta?'),
-        content: Text('${itemsLabel(s.items)} · ${money(s.total)}\n\nSus panes vuelven a estar disponibles.'),
+        content: Text(
+            '${saleItemsLabel(s.items)} · ${saleTotalLabel(s)}\n\nSus panes vuelven a estar disponibles.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
@@ -1682,16 +2116,21 @@ class MarketSaleTile extends StatelessWidget {
         height: 42,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: s.cancelled ? Pan.harina : (s.pay == MarketPay.efectivo ? Pan.salviaClara : Pan.cieloClaro),
+          color: s.cancelled
+              ? Pan.harina
+              : s.isGift
+                  ? Pan.mielClara
+                  : (s.pay == MarketPay.efectivo ? Pan.salviaClara : Pan.cieloClaro),
           borderRadius: BorderRadius.circular(13),
         ),
-        child: Text(s.pay == MarketPay.efectivo ? '💵' : '📲', style: const TextStyle(fontSize: 20)),
+        child: Text(s.isGift ? '🎁' : (s.pay == MarketPay.efectivo ? '💵' : '📲'),
+            style: const TextStyle(fontSize: 20)),
       ),
       title: Row(
         children: [
           Expanded(
             child: Text(
-              money(s.total),
+              saleTotalLabel(s),
               style: theme.textTheme.titleMedium!.copyWith(decoration: strike),
             ),
           ),
@@ -1705,7 +2144,7 @@ class MarketSaleTile extends StatelessWidget {
         ],
       ),
       subtitle: Text(
-        '${itemsLabel(s.items)}${s.cancelled ? ' · Cancelada' : ''}'
+        '${saleItemsLabel(s.items)}${s.cancelled ? ' · Cancelada' : ''}'
         '${!s.cancelled && s.change != null && s.change! > 0 ? ' · pagó con ${money(s.received!)}' : ''}',
         style: theme.textTheme.bodySmall!.copyWith(decoration: strike),
       ),
@@ -1724,3 +2163,24 @@ class MarketSaleTile extends StatelessWidget {
     );
   }
 }
+
+/// "Regalo" si no se cobró nada; si no, el total.
+String saleTotalLabel(MarketSale s) => s.isGift ? 'Regalo' : money(s.total);
+
+/// Los panes de una venta, con lo regalado y lo que se dio a otro precio:
+/// "2 Chocolatín, 1 Chocolatín de regalo, 3 Donas (3 Glaseado) a $20 c/u".
+String saleItemsLabel(List<OrderItem> items) => items
+    .map((it) => it.isGift
+        ? '${itemLabel(it)} de regalo'
+        : it.specialPrice
+            ? '${itemLabel(it)} a ${money(it.price)} c/u'
+            : itemLabel(it))
+    .join(', ');
+
+/// "🎁 Regalaste 6 (valían $180) · 3 a otro precio (−$15)". Vacío si no hubo.
+String marketPromoLabel(MarketSummary s) => [
+      if (s.gifts > 0) '🎁 Regalaste ${s.gifts} (valían ${money(s.giftValue)})',
+      if (s.discounted > 0)
+        '${s.discounted} a otro precio '
+            '(${s.discount >= 0 ? '−' : '+'}${money(s.discount.abs())})',
+    ].join(' · ');

@@ -173,11 +173,13 @@ List<String> salesInsights(SalesStats s, {int max = 4, ProfitStats? profit}) {
   }
   final st = s.marketSellThrough;
   if (st != null) {
+    // Lo regalado también salió (no sobró), pero no se vendió.
+    final regalo = s.marketGifts > 0 ? ' (con ${s.marketGifts} que regalaste)' : '';
     out.add(
       s.marketLeft == 0
-          ? 'En el mercadito se vendió todo lo que llevaste 🎉 La próxima puedes llevar más.'
-          : 'En el mercadito vendiste el ${_pct(st)} de lo que llevaste '
-                '(sobr${s.marketLeft == 1 ? 'ó' : 'aron'} ${_plural(s.marketLeft, 'pieza', 'piezas')}).',
+          ? 'En el mercadito salió todo lo que llevaste$regalo 🎉 La próxima puedes llevar más.'
+          : 'En el mercadito salió el ${_pct(st)} de lo que llevaste$regalo; '
+                'sobr${s.marketLeft == 1 ? 'ó' : 'aron'} ${_plural(s.marketLeft, 'pieza', 'piezas')}.',
     );
   }
   final nuevos = s.newCustomers;
@@ -1241,9 +1243,11 @@ class _ProductsCard extends StatelessWidget {
     final maxPieces = s.products.fold(0, (a, p) => math.max(a, p.pieces));
     final gifts = bread.fold(0, (a, p) => a + p.gifts);
     Widget row(ProductSales p) {
-      final flavors = (p.flavors.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
-          .map((e) => '${e.key} ${e.value}')
-          .join(' · ');
+      final flavors = [
+        ...(p.flavors.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+            .map((e) => '${e.key} ${e.value}'),
+        if (p.gifts > 0) '🎁 ${p.gifts} de regalo',
+      ].join(' · ');
       final unit = p.extra ? _plural(p.pieces, 'vendido', 'vendidos') : _plural(p.pieces, 'pieza', 'piezas');
       return _BarRow(
         leading: Text(productArt(p.name).$1, style: const TextStyle(fontSize: 20)),
@@ -1275,7 +1279,8 @@ class _ProductsCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                'Incluye ${_plural(gifts, 'pieza regalada', 'piezas regaladas')} (lealtad y bienvenida).',
+                'Incluye ${_plural(gifts, 'pieza regalada', 'piezas regaladas')} '
+                '(${_giftWhere(gifts, s.marketGifts)}).',
                 style: theme.textTheme.bodySmall,
               ),
             ),
@@ -1283,6 +1288,14 @@ class _ProductsCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// De dónde salieron las piezas regaladas: el mercadito, la lealtad y la bienvenida.
+String _giftWhere(int gifts, int market) {
+  final promos = gifts - market;
+  if (market <= 0) return 'lealtad y bienvenida';
+  if (promos <= 0) return 'en el mercadito';
+  return '$market en el mercadito y $promos de lealtad y bienvenida';
 }
 
 /// Qué días de la semana vendes más (promedio por día que vendiste).
@@ -1453,10 +1466,23 @@ class _MarketCard extends StatelessWidget {
             ),
           ),
           _Line(emoji: '🧺', label: 'Ventas', value: '${s.marketSales}'),
+          if (s.marketGifts > 0)
+            _Line(
+              emoji: '🎁',
+              label: 'Regalaste (valían ${money(s.marketGiftValue)})',
+              value: _plural(s.marketGifts, 'pieza', 'piezas'),
+            ),
+          if (s.marketDiscounted > 0)
+            _Line(
+              emoji: '🏷️',
+              label: '${_plural(s.marketDiscounted, 'pieza', 'piezas')} a otro precio',
+              value: '${s.marketDiscount >= 0 ? '−' : '+'}${money(s.marketDiscount.abs())}',
+            ),
           if (st != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Vendiste ${s.marketSold} de ${s.marketBrought} piezas que llevaste (${_pct(st)})',
+              '${s.marketGifts > 0 ? 'Salieron' : 'Vendiste'} ${s.marketSold} de ${s.marketBrought} piezas '
+              'que llevaste (${_pct(st)})',
               style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
