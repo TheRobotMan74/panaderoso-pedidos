@@ -1280,12 +1280,16 @@ class ChatMessage {
   /// Todavía está en el celular, esperando señal para subirse.
   final bool pending;
 
+  /// Si es respuesta a otro mensaje: cuál y un pedacito de lo que decía (la cita de arriba).
+  final ChatReply? replyTo;
+
   const ChatMessage({
     required this.id,
     required this.fromOwner,
     required this.text,
     this.at,
     this.pending = false,
+    this.replyTo,
   });
 
   factory ChatMessage.fromMap(String id, Map<String, dynamic> m, {bool pending = false}) => ChatMessage(
@@ -1294,5 +1298,30 @@ class ChatMessage {
         text: m['text'] as String? ?? '',
         at: _toDate(m['at']),
         pending: pending,
+        replyTo: ChatReply.fromMap(m['replyTo']),
       );
+}
+
+/// La cita de un mensaje que se está contestando (`replyTo` en el mensaje nuevo).
+/// Se guarda una copia del texto para que se vea aunque el original sea muy viejo.
+class ChatReply {
+  /// Id del mensaje original (para ir hasta él al tocar la cita).
+  final String id;
+
+  /// true = el original lo mandó el dueño.
+  final bool fromOwner;
+
+  /// Pedacito del texto original (hasta 200 letras).
+  final String text;
+
+  const ChatReply({required this.id, required this.fromOwner, required this.text});
+
+  static ChatReply? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    if (id is! String || id.isEmpty) return null;
+    return ChatReply(id: id, fromOwner: raw['from'] == 'dueno', text: raw['text'] as String? ?? '');
+  }
+
+  Map<String, dynamic> toMap() => {'id': id, 'from': fromOwner ? 'dueno' : 'cliente', 'text': text};
 }

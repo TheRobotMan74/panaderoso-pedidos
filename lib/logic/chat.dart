@@ -123,6 +123,36 @@ bool seenByOther(ChatMessage m, ChatThread? t, {required bool asOwner}) {
   return read != null && !read.isBefore(at);
 }
 
+/// Lo más largo del pedacito del mensaje original que va en la cita (igual que en firestore.rules).
+const maxReplySnippet = 200;
+
+/// La cita para contestar [m]: su id, de quién es y su texto en una sola línea (cortado).
+ChatReply replyTo(ChatMessage m) {
+  final t = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return ChatReply(
+    id: m.id,
+    fromOwner: m.fromOwner,
+    text: t.length > maxReplySnippet ? '${_cut(t, maxReplySnippet - 1)}…' : t,
+  );
+}
+
+/// Corta [s] a [n] letras sin partir un emoji a la mitad.
+String _cut(String s, int n) {
+  var end = n;
+  final last = s.codeUnitAt(end - 1);
+  if (last >= 0xD800 && last <= 0xDBFF) end--;
+  return s.substring(0, end).trimRight();
+}
+
+/// Quién escribió el mensaje citado, como se ve arriba de la cita: "Tú" si fue de
+/// este lado; si no, el nombre del otro ([otherName]) o "Cliente"/"Panaderoso".
+String replyAuthor(ChatReply r, {required bool asOwner, String otherName = ''}) {
+  if (r.fromOwner == asOwner) return 'Tú';
+  final name = otherName.trim();
+  if (name.isNotEmpty) return name;
+  return asOwner ? 'Cliente' : 'Panaderoso';
+}
+
 /// El texto que de verdad se manda: sin espacios de más al principio y al final.
 /// Null si no hay nada que mandar.
 String? cleanChatText(String raw) {

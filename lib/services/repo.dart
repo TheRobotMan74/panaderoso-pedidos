@@ -759,16 +759,26 @@ class Repo {
 
   /// Manda un mensaje. Se guarda primero en el celular (sale luego luego en la
   /// conversación) y se sube en cuanto hay señal. El Future termina cuando ya se
-  /// subió; si el servidor lo rechaza, falla.
-  Future<void> sendChatMessage(String customerId, String text, {required bool fromOwner}) => _chats
-      .doc(customerId)
-      .collection('messages')
-      .add({
-        'from': fromOwner ? 'dueno' : 'cliente',
-        'text': text,
-        'by': currentUid,
-        'at': FieldValue.serverTimestamp(),
-      });
+  /// subió; si el servidor lo rechaza, falla. [replyTo]: el mensaje que se contesta.
+  Future<void> sendChatMessage(String customerId, String text,
+      {required bool fromOwner, ChatReply? replyTo}) async {
+    final ref = _chats.doc(customerId).collection('messages').doc();
+    Map<String, dynamic> data({required bool withReply}) => {
+          'from': fromOwner ? 'dueno' : 'cliente',
+          'text': text,
+          'by': currentUid,
+          'at': FieldValue.serverTimestamp(),
+          if (withReply && replyTo != null) 'replyTo': replyTo.toMap(),
+        };
+    try {
+      await ref.set(data(withReply: true));
+    } on FirebaseException catch (e) {
+      // Si el servidor todavía no conoce las respuestas (reglas sin desplegar),
+      // el mensaje sale igual, nomás sin la cita.
+      if (replyTo == null || e.code != 'permission-denied') rethrow;
+      await ref.set(data(withReply: false));
+    }
+  }
 
   /// Ya leí la conversación: se quita el numerito y el otro ve "Visto".
   Future<void> markChatRead(String customerId, {required bool asOwner}) => _chats.doc(customerId).update({
