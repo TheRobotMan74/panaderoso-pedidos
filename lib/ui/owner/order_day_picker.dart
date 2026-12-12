@@ -3,12 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../logic/schedule.dart';
 import '../../models.dart';
-import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'day_calendar.dart';
 
 /// Elegir día y horario de un pedido: lo usan "Pedido sin app"
-/// (manual_order_page.dart) y "Cambiar fecha" (move_order_page.dart).
+/// (manual_order_page.dart) y "Cambiar fecha" (move_order_page.dart, que elige
+/// el día directo en el calendario de day_calendar.dart).
 
 /// "Hoy", "Ayer", "Mañana" o null.
 String? relativeDayName(String date, {DateTime? now}) {
@@ -28,9 +29,10 @@ String orderDayChipLabel(String id, Iterable<DeliveryDay> days) {
   return tag == null ? base : '$base · $tag';
 }
 
-/// Lista de fechas para elegir "Otro día…" (de [daysBack] días atrás a
-/// [daysAhead] adelante). Regresa el id del día: si esa fecha tuvo reparto, el
-/// primero de ese día (si hubo varios se cambia con los chips); si no, la fecha.
+/// Calendario para elegir "Otro día…" (de [daysBack] días atrás a [daysAhead]
+/// adelante), igual al de "Abrir días". Regresa el id del día: si esa fecha tuvo
+/// reparto, el primero de ese día (si hubo varios se cambia con los chips); si
+/// no, la fecha.
 Future<String?> pickOrderDate(
   BuildContext context, {
   required String selected,
@@ -40,56 +42,46 @@ Future<String?> pickOrderDate(
   String title = '¿Qué día?',
 }) async {
   final now = DateTime.now();
-  final today = dateKey(now);
-  final dates = [
-    for (var i = -daysAhead; i <= daysBack; i++) dateKey(DateTime(now.year, now.month, now.day - i)),
-  ];
-  final withReparto = {for (final d in days) d.day};
+  final repartos = <String, int>{};
+  for (final d in days) {
+    repartos[d.day] = (repartos[d.day] ?? 0) + 1;
+  }
+  final current = dayDateOf(selected);
   final picked = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (ctx) {
-      final theme = Theme.of(ctx);
-      return SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.7,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(title, style: theme.textTheme.titleLarge),
-            ),
-            Expanded(
-              child: ListView.builder(
-                // Empieza con hoy arriba (los días que vienen quedan hacia arriba).
-                controller: ScrollController(initialScrollOffset: (daysAhead - 2) * 56.0),
-                itemExtent: 56,
-                itemCount: dates.length,
-                itemBuilder: (ctx, i) {
-                  final d = dates[i];
-                  final rel = relativeDayName(d, now: now);
-                  return ListTile(
-                    selected: dayDateOf(selected) == d,
-                    selectedTileColor: Pan.mielClara,
-                    title: Text(
-                      '${rel ?? ''}${rel == null ? '' : ' · '}${capitalize(dayLabel(d))}',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    trailing: withReparto.contains(d)
-                        ? Text(
-                            d.compareTo(today) < 0 ? 'Hubo reparto' : 'Hay reparto',
-                            style: theme.textTheme.bodySmall!.copyWith(color: Pan.caramelo),
-                          )
-                        : null,
-                    onTap: () => Navigator.pop(ctx, d),
-                  );
-                },
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: MaxWidth(
+          maxWidth: Ancho.lectura,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(title, textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(
+                'Toca el día en el calendario.',
+                textAlign: TextAlign.center,
+                style: Theme.of(ctx).textTheme.bodySmall,
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              DayCalendar(
+                first: DateTime(now.year, now.month, now.day - daysBack),
+                last: DateTime(now.year, now.month, now.day + daysAhead),
+                initialMonth: parseDateKey(current),
+                picked: {current},
+                repartos: repartos,
+                legend: 'Hubo o hay reparto',
+                onToggle: (d) => Navigator.pop(ctx, d),
+              ),
+            ],
+          ),
         ),
-      );
-    },
+      ),
+    ),
   );
   if (picked == null) return null;
   final same = days.where((d) => d.day == picked).toList()..sort(compareDays);
@@ -103,9 +95,6 @@ class OrderDayChips extends StatelessWidget {
   final String today;
   final ValueChanged<String> onPick;
   final VoidCallback onOther;
-
-  /// Un día que se quiere ver siempre (por ejemplo, donde está el pedido ahorita).
-  final String? also;
   const OrderDayChips({
     super.key,
     required this.days,
@@ -113,7 +102,6 @@ class OrderDayChips extends StatelessWidget {
     required this.today,
     required this.onPick,
     required this.onOther,
-    this.also,
   });
 
   @override
@@ -127,7 +115,6 @@ class OrderDayChips extends StatelessWidget {
     };
     if (!days.any((d) => d.day == today)) ids.add(today);
     ids.add(selected);
-    if (also != null) ids.add(also!);
     final sorted = ids.toList()..sort((a, b) => compareDayIds(a, b, {for (final d in days) d.date: d}));
     return Wrap(
       spacing: 6,
