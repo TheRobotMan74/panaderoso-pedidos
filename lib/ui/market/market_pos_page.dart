@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -314,6 +315,7 @@ class _MarketPosViewState extends State<MarketPosView> {
               ticket: widget.ticket,
               maxTile: wide ? 236 : (c.maxWidth >= 600 ? 250 : 210),
               tileScale: CajaSize.panes.value,
+              holdOrder: _thanks != null,
             ),
           );
           final Widget body;
@@ -533,7 +535,7 @@ class SyncPill extends StatelessWidget {
 // Los panes
 // ---------------------------------------------------------------------------
 
-class _UnitGrid extends StatelessWidget {
+class _UnitGrid extends StatefulWidget {
   final List<MarketUnit> units;
   final Map<String, int> remaining;
   final MarketTicket ticket;
@@ -541,62 +543,262 @@ class _UnitGrid extends StatelessWidget {
 
   /// Tamaño de los panes que se escogió (1 = normal, 0.8 = al 80 %).
   final double tileScale;
+
+  /// Mientras sale el "¡Gracias!" (que tapa los panes) no se mueve nada: el pan
+  /// que se acabó se va al fondo cuando ya se ve, para que se note.
+  final bool holdOrder;
   const _UnitGrid({
     required this.units,
     required this.remaining,
     required this.ticket,
     required this.maxTile,
     this.tileScale = 1,
+    this.holdOrder = false,
   });
+
+  /// Lo que tarda un pan en irse al fondo (o en subir si vuelve a haber).
+  static const move = Duration(milliseconds: 700);
+
+  /// Después de que se quita el "¡Gracias!", para que ya no estorbe.
+  static const afterThanks = Duration(milliseconds: 280);
+
+  @override
+  State<_UnitGrid> createState() => _UnitGridState();
+}
+
+class _UnitGridState extends State<_UnitGrid> {
+  /// El orden en que se ven los panes ahorita (por su clave).
+  late List<String> _order = _wanted();
+  Timer? _later;
+
+  List<String> _wanted() => [for (final u in soldOutLast(widget.units, widget.remaining)) u.key];
+
+  /// El orden que ya se ve, sin los panes que ya no están y con los nuevos al final.
+  List<String> _kept(List<String> wanted) {
+    final there = wanted.toSet();
+    final kept = [
+      for (final k in _order)
+        if (there.contains(k)) k
+    ];
+    final seen = kept.toSet();
+    return [
+      ...kept,
+      for (final k in wanted)
+        if (!seen.contains(k)) k
+    ];
+  }
+
+  static bool _same(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  void didUpdateWidget(_UnitGrid old) {
+    super.didUpdateWidget(old);
+    final wanted = _wanted();
+    if (_same(wanted, _order)) {
+      _later?.cancel();
+      _later = null;
+      return;
+    }
+    if (widget.holdOrder || _later != null || old.holdOrder) {
+      _order = _kept(wanted);
+      if (widget.holdOrder) {
+        _later?.cancel();
+        _later = null;
+      } else {
+        _later ??= Timer(_UnitGrid.afterThanks, () {
+          _later = null;
+          if (mounted) setState(() => _order = _wanted());
+        });
+      }
+      return;
+    }
+    _order = wanted;
+  }
+
+  @override
+  void dispose() {
+    _later?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final phone = MediaQuery.sizeOf(context).width < 600;
-    if (units.isEmpty) {
+    if (widget.units.isEmpty) {
       return const EmptyState(
         title: 'No hay panes en el mercadito',
         message: 'Agrégalos en tu panel: Mercadito → Cambiar panes.',
       );
     }
-    final f = tileScale.clamp(0.4, 2.0);
+    final byKey = {for (final u in widget.units) u.key: u};
+    final f = widget.tileScale.clamp(0.4, 2.0);
     final gap = (phone ? 12 : 18) * f.clamp(0.7, 1.0);
-    return GridView.builder(
-      padding: EdgeInsets.fromLTRB(phone ? 12 : 24, 12, phone ? 12 : 24, 24),
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: maxTile * f,
-        mainAxisSpacing: gap,
-        crossAxisSpacing: gap,
-        childAspectRatio: 0.8,
-      ),
-      itemCount: units.length,
-      itemBuilder: (context, i) {
-        final u = units[i];
-        final inTicket = ticket.qtyOf(u.key);
-        final left = (remaining[u.key] ?? 0) - inTicket;
-        return FadeSlideIn(
-          index: i,
-          // El pan se arma a su tamaño de siempre y se dibuja más chico o más
-          // grande: así las letras y los botoncitos crecen o se encogen con él.
-          child: LayoutBuilder(
-            builder: (context, c) => FittedBox(
-              fit: BoxFit.fill,
-              child: SizedBox(
-                width: c.maxWidth / f,
-                height: c.maxHeight / f,
-                child: UnitTile(
-                  unit: u,
-                  inTicket: inTicket,
-                  left: left,
-                  onAdd: left > 0 ? () => ticket.add(u.key, left: remaining[u.key] ?? 0) : null,
-                  onRemove: inTicket > 0 ? () => ticket.remove(u.key) : null,
-                ),
-              ),
+    final side = phone ? 12.0 : 24.0;
+    final ticket = widget.ticket;
+    final remaining = widget.remaining;
+    final place = {for (var i = 0; i < _order.length; i++) _order[i]: i};
+    bool out(String k) => (remaining[k] ?? 0) <= 0;
+
+    Widget tile(String k, double w, double h) {
+      final u = byKey[k]!;
+      final inTicket = ticket.qtyOf(k);
+      final left = (remaining[k] ?? 0) - inTicket;
+      return FadeSlideIn(
+        index: place[k]!,
+        // El pan se arma a su tamaño de siempre y se dibuja más chico o más
+        // grande: así las letras y los botoncitos crecen o se encogen con él.
+        child: FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox(
+            width: w / f,
+            height: h / f,
+            child: UnitTile(
+              unit: u,
+              inTicket: inTicket,
+              left: left,
+              onAdd: left > 0 ? () => ticket.add(k, left: remaining[k] ?? 0) : null,
+              onRemove: inTicket > 0 ? () => ticket.remove(k) : null,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        // Las mismas cuentas que una cuadrícula normal: cuántos caben por
+        // renglón sin pasarse del tamaño de cada pan.
+        final width = math.max(0.0, c.maxWidth - side * 2);
+        final cols = math.max(1, (width / (widget.maxTile * f + gap)).ceil());
+        final w = math.max(0.0, width - gap * (cols - 1)) / cols;
+        final h = w / 0.8;
+        final rows = (_order.length / cols).ceil();
+        // Los agotados se dibujan abajo: los que suben pasan por encima.
+        final paint = [
+          for (final k in _order)
+            if (out(k)) k,
+          for (final k in _order)
+            if (!out(k)) k,
+        ];
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(side, 12, side, 24),
+          child: SizedBox(
+            width: width,
+            height: rows * h + math.max(0, rows - 1) * gap,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final k in paint)
+                  _GridSlot(
+                    key: ValueKey(k),
+                    index: place[k]!,
+                    cols: cols,
+                    width: w,
+                    height: h,
+                    gap: gap,
+                    sinking: out(k),
+                    animate: !Motion.off(context),
+                    child: tile(k, w, h),
+                  ),
+              ],
             ),
           ),
         );
       },
     );
   }
+}
+
+/// El lugar de un pan en la cuadrícula. Si le toca otro lugar (porque se acabó
+/// o porque volvió a haber), se desliza hasta allá en vez de brincar.
+class _GridSlot extends StatefulWidget {
+  final int index;
+  final int cols;
+  final double width;
+  final double height;
+  final double gap;
+
+  /// Se va al fondo (agotado): se encoge un poquito en el camino. Los demás
+  /// "flotan": crecen tantito mientras suben.
+  final bool sinking;
+
+  /// false si el teléfono tiene las animaciones apagadas: se acomoda de una vez.
+  final bool animate;
+  final Widget child;
+  const _GridSlot({
+    super.key,
+    required this.index,
+    required this.cols,
+    required this.width,
+    required this.height,
+    required this.gap,
+    required this.sinking,
+    required this.animate,
+    required this.child,
+  });
+
+  @override
+  State<_GridSlot> createState() => _GridSlotState();
+}
+
+class _GridSlotState extends State<_GridSlot> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: _UnitGrid.move, value: 1);
+
+  /// Columna y renglón (pueden ir a medias mientras se mueve).
+  late Offset _from = _cell(widget.index, widget.cols);
+  late Offset _to = _from;
+
+  static Offset _cell(int i, int cols) => Offset((i % cols).toDouble(), (i ~/ cols).toDouble());
+
+  Offset get _now => Offset.lerp(_from, _to, Curves.easeInOutCubic.transform(_c.value))!;
+
+  @override
+  void didUpdateWidget(_GridSlot old) {
+    super.didUpdateWidget(old);
+    final to = _cell(widget.index, widget.cols);
+    if (to == _to) return;
+    // Si cambió cuántos caben por renglón (girar la tablet, cambiar el tamaño)
+    // se acomoda de una vez: solo se anima cuando un pan cambia de lugar.
+    if (old.cols != widget.cols || !widget.animate) {
+      _c.value = 1;
+      _from = _to = to;
+      return;
+    }
+    _from = _now;
+    _to = to;
+    _c.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        child: widget.child,
+        builder: (context, child) {
+          final p = _now;
+          final bump = _c.isAnimating ? math.sin(math.pi * _c.value) : 0.0;
+          return Positioned(
+            left: p.dx * (widget.width + widget.gap),
+            top: p.dy * (widget.height + widget.gap),
+            width: widget.width,
+            height: widget.height,
+            // Siempre el mismo Transform (aunque no se mueva): si se quitara y
+            // pusiera, el pan se volvería a armar y "aparecería" otra vez.
+            child: Transform.scale(scale: widget.sinking ? 1 - 0.1 * bump : 1 + 0.03 * bump, child: child),
+          );
+        },
+      );
 }
 
 /// Un pan (o un sabor) en la caja. Tocarlo = una pieza más.
@@ -753,31 +955,46 @@ class UnitTile extends StatelessWidget {
                 onAdd!();
               },
         scale: 0.95,
-        child: soldOut
-            ? Stack(
-                fit: StackFit.passthrough,
-                children: [
-                  Opacity(opacity: 0.45, child: card),
-                  Positioned.fill(
-                    child: Center(
-                      child: Transform.rotate(
-                        angle: -0.12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Pan.terracota,
-                            borderRadius: BorderRadius.circular(12),
+        // Al acabarse se apaga y le cae el sello de "Agotado" (sin brincos).
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            AnimatedOpacity(
+              opacity: soldOut ? 0.45 : 1,
+              duration: Motion.of(context, Motion.medio),
+              curve: Motion.curva,
+              child: card,
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: AnimatedSwitcher(
+                    duration: Motion.of(context, Motion.medio),
+                    switchInCurve: Motion.rebote,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+                    child: !soldOut
+                        ? const SizedBox.shrink()
+                        : Transform.rotate(
+                            key: const ValueKey('agotado'),
+                            angle: -0.12,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Pan.terracota,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Text('Agotado',
+                                  style: TextStyle(
+                                      color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+                            ),
                           ),
-                          child: const Text('Agotado',
-                              style:
-                                  TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
-                        ),
-                      ),
-                    ),
                   ),
-                ],
-              )
-            : card,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
