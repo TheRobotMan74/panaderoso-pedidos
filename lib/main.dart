@@ -8,9 +8,12 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'firebase_options.dart';
+import 'logic/account.dart';
 import 'models.dart';
 import 'services/push.dart';
 import 'services/repo.dart';
+import 'ui/account/account_gates.dart';
+import 'ui/customer/contact_card.dart' show contactPhoneOf;
 import 'ui/customer/customer_home.dart';
 import 'ui/login_page.dart';
 import 'ui/market/market_pos_page.dart';
@@ -111,7 +114,8 @@ class PanaderosoApp extends StatelessWidget {
   }
 }
 
-/// Decide qué pantalla ver: iniciar sesión, completar datos, cliente o dueño.
+/// Decide qué pantalla ver: iniciar sesión, completar datos, cuenta bloqueada,
+/// confirmar el correo, cliente o dueño.
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -135,8 +139,14 @@ class AuthGate extends StatelessWidget {
             } else if (user != null && user.role == Role.caja) {
               // La tablet del mercadito no necesita nombre ni dirección: abre directo la caja.
               page = _RoleHome(key: const ValueKey('caja'), user: user);
+            } else if (user != null && user.role == Role.cliente && user.blocked) {
+              // El dueño lo bloqueó (lo desbloquea en Clientes y aquí se quita solo).
+              page = const _Blocked(key: ValueKey('bloqueado'));
             } else if (user == null || user.name.isEmpty || user.address.isEmpty || needsPin) {
               page = ProfilePage(key: const ValueKey('perfil'), uid: fbUser.uid, existing: user);
+            } else if (user.role == Role.cliente) {
+              // Las cuentas nuevas confirman su correo antes de usar la app.
+              page = _CustomerGate(key: const ValueKey('inicio'), user: user);
             } else {
               page = _RoleHome(key: const ValueKey('inicio'), user: user);
             }
@@ -147,6 +157,61 @@ class AuthGate extends StatelessWidget {
       },
     );
   }
+}
+
+/// Cliente: si su cuenta es nueva y no ha confirmado su correo, primero
+/// "Confirma tu correo"; ya confirmado, la app.
+class _CustomerGate extends StatefulWidget {
+  final AppUser user;
+  const _CustomerGate({super.key, required this.user});
+
+  @override
+  State<_CustomerGate> createState() => _CustomerGateState();
+}
+
+class _CustomerGateState extends State<_CustomerGate> {
+  bool _verified = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fb = FirebaseAuth.instance.currentUser;
+    final needs = !_verified &&
+        fb != null &&
+        needsEmailVerification(
+          role: widget.user.role,
+          emailVerified: fb.emailVerified,
+          createdAt: fb.metadata.creationTime,
+          marked: widget.user.emailPending,
+        );
+    return FadeThroughSwitcher(
+      child: needs
+          ? StreamBuilder<AppConfig>(
+              key: const ValueKey('correo'),
+              stream: Repo.instance.config(),
+              builder: (context, cfg) => VerifyEmailPage(
+                email: fb.email ?? '',
+                helpPhone: contactPhoneOf(cfg.data),
+                check: Repo.instance.reloadEmailVerified,
+                send: Repo.instance.sendVerificationEmail,
+                onVerified: () {
+                  if (mounted) setState(() => _verified = true);
+                },
+              ),
+            )
+          : _RoleHome(key: const ValueKey('app'), user: widget.user),
+    );
+  }
+}
+
+/// El dueño bloqueó esta cuenta.
+class _Blocked extends StatelessWidget {
+  const _Blocked({super.key});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AppConfig>(
+        stream: Repo.instance.config(),
+        builder: (context, cfg) => BlockedPage(helpPhone: contactPhoneOf(cfg.data)),
+      );
 }
 
 class _RoleHome extends StatefulWidget {

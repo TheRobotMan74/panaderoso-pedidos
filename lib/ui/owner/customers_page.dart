@@ -13,6 +13,7 @@ import '../customer/my_orders_page.dart' show whatsAppUrl;
 import '../format.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'block_customer.dart';
 import 'credit_page.dart';
 import 'loyalty_customers_page.dart';
 import 'send_message_page.dart' show NotificationPreview, maxMessageLength, quickMessages;
@@ -75,6 +76,10 @@ class _Day extends _Filter {
 
 class _WithCredit extends _Filter {
   const _WithCredit();
+}
+
+class _Blocked extends _Filter {
+  const _Blocked();
 }
 
 class _CustomersPageState extends State<CustomersPage> {
@@ -173,10 +178,13 @@ class _CustomersPageState extends State<CustomersPage> {
     if (f is _Day && !days.any((d) => d.$1 == f.date)) _filter = const _All();
     final withCredit = all.where((c) => credits.containsKey(c.uid)).toList();
     if (f is _WithCredit && withCredit.isEmpty) _filter = const _All();
+    final blocked = all.where((c) => c.blocked).toList();
+    if (f is _Blocked && blocked.isEmpty) _filter = const _All();
     final filtered = switch (_filter) {
       _All() => all,
       _NoPush() => noPush,
       _WithCredit() => withCredit,
+      _Blocked() => blocked,
       _Day(:final date) => all.where((c) => c.pendingDates.contains(date)).toList(),
     };
     final list = filtered.where((c) => c.matches(_search.text)).toList();
@@ -214,6 +222,8 @@ class _CustomersPageState extends State<CustomersPage> {
                       _chip('🔕 Sin avisos (${noPush.length})', _filter is _NoPush, const _NoPush()),
                     if (withCredit.isNotEmpty)
                       _chip('💰 Con saldo (${withCredit.length})', _filter is _WithCredit, const _WithCredit()),
+                    if (blocked.isNotEmpty)
+                      _chip('🚫 Bloqueados (${blocked.length})', _filter is _Blocked, const _Blocked()),
                     for (final (date, n) in days)
                       _chip(
                           pickupByDate[date] != null
@@ -223,6 +233,16 @@ class _CustomersPageState extends State<CustomersPage> {
                   ],
                 ),
               ),
+              if (_filter is _Blocked) ...[
+                const SizedBox(height: 8),
+                PanCard(
+                  color: const Color(0xFFF8E1DC),
+                  child: Text(
+                    'No pueden hacer pedidos ni escribirte. Toca a alguien para desbloquearlo.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
               if (_filter is _NoPush) ...[
                 const SizedBox(height: 8),
                 PanCard(
@@ -453,6 +473,8 @@ class _CustomerTile extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(stats, style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600)),
+                      if (c.blocked) const BlockedBadge(),
+                      if (c.emailPending && !c.blocked) const EmailPendingBadge(),
                       _PushBadge(c.push),
                       if (credit > 0) _CreditBadge(credit),
                     ],
@@ -500,7 +522,14 @@ class _CustomerDetail extends StatelessWidget {
           children: [
             Text(c.displayName, style: theme.textTheme.headlineSmall),
             const SizedBox(height: 6),
-            _PushBadge(c.push),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (c.blocked) const BlockedBadge(),
+                _PushBadge(c.push),
+              ],
+            ),
             if (c.push == PushState.unknown)
               Text('Todavía no sabemos si tiene los avisos prendidos.', style: theme.textTheme.bodySmall),
             const SizedBox(height: 12),
@@ -606,6 +635,37 @@ class _CustomerDetail extends StatelessWidget {
                   ),
                 ),
             ],
+            if (c.emailPending && !c.blocked) ...[
+              const SectionTitle('Correo'),
+              PanCard(
+                margin: EdgeInsets.zero,
+                color: Pan.mielClara.withValues(alpha: 0.5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('📧 Todavía no confirma su correo', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Es una cuenta nueva: hasta que toque el enlace del correo no puede pedir ni escribirte. '
+                      'Si te habló porque no le llega, lo puedes confirmar tú.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () async {
+                          final nav = Navigator.of(context);
+                          if (await confirmCustomerEmailByHand(context, uid: c.uid, name: c.displayName)) {
+                            nav.pop();
+                          }
+                        },
+                        child: const Text('Confirmar su correo'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             HoneyButton(
               label: 'Mandarle un aviso',
@@ -626,6 +686,20 @@ class _CustomerDetail extends StatelessWidget {
                     builder: (_) =>
                         ChatPage(customerId: c.uid, asOwner: true, customerName: c.name, phone: c.phone),
                   ));
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            Center(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: c.blocked ? Pan.salvia : Pan.terracota),
+                icon: Icon(c.blocked ? Icons.lock_open_rounded : Icons.block_rounded),
+                label: Text(c.blocked ? 'Desbloquear' : 'Bloquear a este cliente'),
+                onPressed: () async {
+                  final nav = Navigator.of(context);
+                  if (await confirmBlockCustomer(context, uid: c.uid, name: c.displayName, block: !c.blocked)) {
+                    nav.pop();
+                  }
                 },
               ),
             ),

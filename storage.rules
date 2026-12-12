@@ -21,9 +21,10 @@ service firebase.storage {
     }
 
     // Fotos de las reseñas: las sube el cliente y las ve cualquiera con cuenta
-    // (el dueño puede mostrar la reseña a todos los clientes).
+    // (el dueño puede mostrar la reseña a todos los clientes). Si lo bloqueaste, ya no sube.
     match /review-photos/{uid}/{file} {
-      allow create: if request.auth != null && request.auth.uid == uid && isImageUnder10MB();
+      allow create: if request.auth != null && request.auth.uid == uid && isImageUnder10MB()
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('bloqueado', false) != true;
       allow read: if request.auth != null;
     }
 
