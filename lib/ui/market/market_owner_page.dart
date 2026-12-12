@@ -140,7 +140,8 @@ class _LiveViewState extends State<_LiveView> {
           PanCard(
             child: Column(
               children: [
-                for (final u in units)
+                // Lo que se acabó, hasta abajo (igual que en la caja).
+                for (final u in soldOutLast(units, remainingByUnit(units, sales)))
                   StockMeter(
                     label: u.label,
                     left: (u.brought - (sold[u.key] ?? 0)).clamp(0, 1 << 30),
