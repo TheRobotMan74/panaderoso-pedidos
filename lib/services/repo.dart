@@ -507,6 +507,13 @@ class Repo {
     );
   }
 
+  /// Cambia la fecha y el horario de un pedido (ver logic/move_order.dart).
+  /// Va directo a Firestore: sin señal se queda en el celular y se sube solo
+  /// después, así que el Future puede tardar. El cupo de los dos días lo recuenta
+  /// el servidor solo.
+  Future<void> moveOrder(String id, Map<String, dynamic> changes) =>
+      _db.collection('orders').doc(id).update({...changes, 'movedAt': FieldValue.serverTimestamp()});
+
   /// Pedidos anotados a mano (para no volver a escribir el teléfono y la
   /// dirección de quien ya te pidió así).
   Stream<List<BakeryOrder>> manualOrders() =>

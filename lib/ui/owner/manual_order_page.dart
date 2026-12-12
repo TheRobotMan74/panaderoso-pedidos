@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/flavors.dart';
@@ -15,6 +14,7 @@ import '../market/market_stock_page.dart' show CountStepper;
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'order_day_picker.dart';
 
 /// Abre la pantalla para anotar (o cambiar) un pedido a mano.
 Future<void> openManualOrder(BuildContext context, {BakeryOrder? editing}) => Navigator.of(context)
@@ -259,76 +259,16 @@ class _ManualOrderPageState extends State<ManualOrderPage> {
 
   /// Elegir otra fecha (de [_daysBack] días atrás a [_daysAhead] adelante).
   Future<void> _pickOtherDate() async {
-    final now = DateTime.now();
-    final dates = [
-      for (var i = -_daysAhead; i <= _daysBack; i++) dateKey(DateTime(now.year, now.month, now.day - i)),
-    ];
-    final withReparto = {for (final d in _days) d.day};
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.7,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text('¿Qué día fue (o va a ser)?', style: theme.textTheme.titleLarge),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  // Empieza con hoy arriba (los días que vienen quedan hacia arriba).
-                  controller: ScrollController(initialScrollOffset: (_daysAhead - 2) * 56.0),
-                  itemExtent: 56,
-                  itemCount: dates.length,
-                  itemBuilder: (ctx, i) {
-                    final d = dates[i];
-                    final selected = dayDateOf(_day) == d;
-                    return ListTile(
-                      selected: selected,
-                      selectedTileColor: Pan.mielClara,
-                      title: Text(
-                        '${_relative(d) ?? ''}${_relative(d) == null ? '' : ' · '}${capitalize(dayLabel(d))}',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      trailing: withReparto.contains(d)
-                          ? Text(d.compareTo(_today) < 0 ? 'Hubo reparto' : 'Hay reparto',
-                              style: theme.textTheme.bodySmall!.copyWith(color: Pan.caramelo))
-                          : null,
-                      onTap: () => Navigator.pop(ctx, d),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    final picked = await pickOrderDate(
+      context,
+      selected: _day,
+      days: _days,
+      daysBack: _daysBack,
+      daysAhead: _daysAhead,
+      title: '¿Qué día fue (o va a ser)?',
     );
     if (picked == null || !mounted) return;
-    // Si ese día hubo reparto, va al primero de ese día (se cambia abajo si hubo varios).
-    final same = _days.where((d) => d.day == picked).toList()..sort(compareDays);
-    _setDay(same.isEmpty ? picked : same.first.date);
-  }
-
-  /// "Hoy", "Ayer", "Mañana" o null.
-  String? _relative(String date) {
-    final now = DateTime.now();
-    if (date == dateKey(now)) return 'Hoy';
-    if (date == dateKey(DateTime(now.year, now.month, now.day - 1))) return 'Ayer';
-    if (date == dateKey(DateTime(now.year, now.month, now.day + 1))) return 'Mañana';
-    return null;
-  }
-
-  /// "Hoy", "Ayer", "Mañana" o "sáb 29 nov", y la hora y el lugar si ese día hubo varios repartos.
-  String _chipLabel(String id) {
-    final date = dayDateOf(id);
-    final base = _relative(date) ?? DateFormat('EEE d MMM', 'es_MX').format(parseDateKey(date)).replaceAll('.', '');
-    final tag = repartoTag(id, _days);
-    return tag == null ? base : '$base · $tag';
+    _setDay(picked);
   }
 
   Future<void> _pickPlace() async {
@@ -489,11 +429,10 @@ class _ManualOrderPageState extends State<ManualOrderPage> {
                     ),
                   ),
                   const SectionTitle('¿Qué día?'),
-                  _DayChips(
+                  OrderDayChips(
                     days: _days,
                     selected: _day,
                     today: _today,
-                    label: _chipLabel,
                     onPick: _setDay,
                     onOther: _pickOtherDate,
                   ),
@@ -505,7 +444,7 @@ class _ManualOrderPageState extends State<ManualOrderPage> {
                     style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
-                  _SlotPicker(
+                  OrderSlotPicker(
                     day: day,
                     slot: _slot,
                     minutes: _slotMinutes,
@@ -523,7 +462,7 @@ class _ManualOrderPageState extends State<ManualOrderPage> {
                         onPrice: () => _editPrice(r),
                       ),
                     ),
-                  if (over.isNotEmpty) _OverQuotaNote(over: over),
+                  if (over.isNotEmpty) OverQuotaNote(over: over),
                   const SectionTitle('¿Cómo pagó?'),
                   SizedBox(
                     width: double.infinity,
@@ -684,130 +623,6 @@ class _KnownChips extends StatelessWidget {
               label: Text(c.name),
               onPressed: () => onPick(c),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Repartos recientes y los que vienen (más "Otro día…").
-class _DayChips extends StatelessWidget {
-  final List<DeliveryDay> days;
-  final String selected;
-  final String today;
-  final String Function(String id) label;
-  final ValueChanged<String> onPick;
-  final VoidCallback onOther;
-  const _DayChips({
-    required this.days,
-    required this.selected,
-    required this.today,
-    required this.label,
-    required this.onPick,
-    required this.onOther,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final weekAgo = dateKey(DateTime(now.year, now.month, now.day - 7));
-    // La última semana y lo que viene, más hoy aunque no haya reparto.
-    final ids = <String>{
-      for (final d in [...days]..sort(compareDays))
-        if (d.day.compareTo(weekAgo) >= 0) d.date,
-    };
-    if (!days.any((d) => d.day == today)) ids.add(today);
-    ids.add(selected);
-    final sorted = ids.toList()..sort((a, b) => compareDayIds(a, b, {for (final d in days) d.date: d}));
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final id in sorted)
-          ChoiceChip(
-            label: Text(label(id)),
-            selected: id == selected,
-            onSelected: (_) => onPick(id),
-          ),
-        ActionChip(
-          avatar: const Icon(Icons.calendar_today_rounded, size: 16),
-          label: const Text('Otro día…'),
-          onPressed: onOther,
-        ),
-      ],
-    );
-  }
-}
-
-/// Horario: los del reparto, o si ese día no hubo reparto, una hora aproximada.
-class _SlotPicker extends StatelessWidget {
-  final DeliveryDay? day;
-  final String slot;
-  final int minutes;
-  final ValueChanged<String> onPick;
-  const _SlotPicker({required this.day, required this.slot, required this.minutes, required this.onPick});
-
-  @override
-  Widget build(BuildContext context) {
-    final slots = [...?day?.slots]..sort((a, b) => slotMinute(a).compareTo(slotMinute(b)));
-    // El horario que ya traía, aunque ese reparto ya no lo tenga.
-    if (slots.isNotEmpty && slot.isNotEmpty && !slots.contains(slot)) slots.add(slot);
-    if (slots.isNotEmpty) {
-      return Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: [
-          for (final s in slots)
-            ChoiceChip(
-              avatar: const Icon(Icons.schedule_rounded, size: 16),
-              showCheckmark: false,
-              label: Text(slotLabel(s, minutes: day?.slotMinutes ?? minutes)),
-              selected: s == slot,
-              onSelected: (_) => onPick(s),
-            ),
-        ],
-      );
-    }
-    final current = slot.isEmpty ? 12 * 60 : slotMinute(slot);
-    final choices = {...dayTimeChoices, current}.toList()..sort();
-    return Row(
-      children: [
-        const Icon(Icons.schedule_rounded, size: 18, color: Pan.canela),
-        const SizedBox(width: 8),
-        const Expanded(child: Text('Hora (más o menos)')),
-        DropdownButton<int>(
-          value: current,
-          menuMaxHeight: 320,
-          items: [for (final m in choices) DropdownMenuItem(value: m, child: Text(clockLabel(m)))],
-          onChanged: (v) => onPick(slotKey(v!)),
-        ),
-      ],
-    );
-  }
-}
-
-/// Ojo: con este pedido se pasa el cupo del día (se anota igual).
-class _OverQuotaNote extends StatelessWidget {
-  final List<(String, int)> over;
-  const _OverQuotaNote({required this.over});
-
-  @override
-  Widget build(BuildContext context) {
-    final what = over.map((e) => '${e.$1} por ${e.$2}').join(', ');
-    return PanCard(
-      color: const Color(0xFFFBE6E1),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.info_outline_rounded, color: Pan.terracota),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Con este pedido te pasas del cupo de $what. Se guarda igual; '
-              'a los clientes de la app les va a salir que ya no hay.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ),
         ],
       ),
     );
