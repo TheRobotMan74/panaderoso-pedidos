@@ -11,6 +11,7 @@ import '../stock_widgets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../../logic/day_requests.dart';
+import 'day_calendar.dart';
 import 'day_requests_page.dart';
 import 'pickup_point_fields.dart';
 
@@ -759,7 +760,7 @@ class _MoveDaySheetState extends State<_MoveDaySheet> {
                         if (taken)
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
-                            children: [for (var i = 0; i < _others(key).clamp(0, 3); i++) const _Dot()],
+                            children: [for (var i = 0; i < _others(key).clamp(0, 3); i++) const CalendarDot()],
                           ),
                       ],
                     ),
@@ -898,6 +899,12 @@ class _OpenDaysSheetState extends State<_OpenDaysSheet> {
   /// Repartos que ya hay, para marcarlos en el calendario.
   late final _days = Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
 
+  /// Hoy a medianoche: no se abren días que ya pasaron.
+  late final DateTime _today = () {
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day);
+  }();
+
   /// Día especial: entrega en un solo lugar (null = a domicilio o falta completar).
   PickupPoint? _point;
   bool _special = false;
@@ -982,7 +989,10 @@ class _OpenDaysSheetState extends State<_OpenDaysSheet> {
                 const SizedBox(height: 2),
                 Text('Toca en el calendario los días que vas a repartir.', style: theme.textTheme.bodySmall),
                 const SizedBox(height: 12),
-                _DatePickerCalendar(
+                DayCalendar(
+                  first: _today,
+                  // De hoy al final del tercer mes que viene.
+                  last: DateTime(_today.year, _today.month + 4, 0),
                   picked: _picked,
                   repartos: {for (final e in byDate.entries) e.key: e.value.length},
                   onToggle: (date) =>
@@ -1093,215 +1103,6 @@ class _OpenDaysSheetState extends State<_OpenDaysSheet> {
 /// "mié 25 nov"
 String _chipLabel(String date) =>
     DateFormat("EEE d MMM", 'es_MX').format(parseDateKey(date)).replaceAll('.', '');
-
-/// Calendario de un mes para elegir días sueltos (de hoy a 3 meses).
-/// Los días que ya tienen reparto llevan un puntito por cada reparto.
-class _DatePickerCalendar extends StatefulWidget {
-  final Set<String> picked;
-
-  /// Cuántos repartos hay ya en cada fecha.
-  final Map<String, int> repartos;
-  final ValueChanged<String> onToggle;
-  const _DatePickerCalendar({required this.picked, required this.repartos, required this.onToggle});
-
-  @override
-  State<_DatePickerCalendar> createState() => _DatePickerCalendarState();
-}
-
-class _DatePickerCalendarState extends State<_DatePickerCalendar> {
-  static const _weekdays = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
-  static const _monthsAhead = 3;
-  late final DateTime _today = () {
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day);
-  }();
-  late DateTime _month = DateTime(_today.year, _today.month);
-
-  bool get _canBack => _month.isAfter(DateTime(_today.year, _today.month));
-  bool get _canNext => _month.isBefore(DateTime(_today.year, _today.month + _monthsAhead));
-
-  void _go(int delta) => setState(() => _month = DateTime(_month.year, _month.month + delta));
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final first = DateTime(_month.year, _month.month);
-    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
-    final lead = first.weekday - 1; // lunes primero
-    final cells = lead + daysInMonth;
-    final rows = (cells / 7).ceil();
-    final limit = DateTime(_today.year, _today.month + _monthsAhead + 1, 0);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-      decoration: BoxDecoration(
-        color: Pan.papel,
-        borderRadius: BorderRadius.circular(Pan.radio),
-        border: Border.all(color: const Color(0xFFEADCC4)),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Mes anterior',
-                onPressed: _canBack ? () => _go(-1) : null,
-                icon: const Icon(Icons.chevron_left_rounded),
-                color: Pan.caramelo,
-              ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: Motion.of(context, Motion.rapido),
-                  child: Text(
-                    capitalize(DateFormat('MMMM yyyy', 'es_MX').format(_month)),
-                    key: ValueKey(_month),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium!
-                        .copyWith(fontFamily: 'Fraunces', fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Mes siguiente',
-                onPressed: _canNext ? () => _go(1) : null,
-                icon: const Icon(Icons.chevron_right_rounded),
-                color: Pan.caramelo,
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              for (final w in _weekdays)
-                Expanded(
-                  child: Center(
-                    child: Text(w,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Pan.canela)),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          for (var r = 0; r < rows; r++)
-            Row(
-              children: [
-                for (var c = 0; c < 7; c++)
-                  Expanded(
-                    child: Builder(builder: (context) {
-                      final n = r * 7 + c - lead + 1;
-                      if (n < 1 || n > daysInMonth) return const SizedBox(height: 46);
-                      final d = DateTime(_month.year, _month.month, n);
-                      final key = dateKey(d);
-                      final past = d.isBefore(_today) || d.isAfter(limit);
-                      return _CalendarDay(
-                        day: n,
-                        selected: widget.picked.contains(key),
-                        today: d == _today,
-                        disabled: past,
-                        repartos: widget.repartos[key] ?? 0,
-                        onTap: past ? null : () => widget.onToggle(key),
-                      );
-                    }),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const _Dot(),
-              const SizedBox(width: 6),
-              Text('Ya tiene reparto', style: theme.textTheme.bodySmall),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Dot extends StatelessWidget {
-  final Color color;
-  const _Dot({this.color = Pan.caramelo});
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 5,
-        height: 5,
-        margin: const EdgeInsets.symmetric(horizontal: 1),
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      );
-}
-
-class _CalendarDay extends StatelessWidget {
-  final int day;
-  final bool selected;
-  final bool today;
-  final bool disabled;
-  final int repartos;
-  final VoidCallback? onTap;
-  const _CalendarDay({
-    required this.day,
-    required this.selected,
-    required this.today,
-    required this.disabled,
-    required this.repartos,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: !disabled,
-      selected: selected,
-      label: '$day${repartos > 0 ? ', ya tiene $repartos ${repartos == 1 ? 'reparto' : 'repartos'}' : ''}',
-      child: Pressable(
-        onTap: onTap,
-        haptic: true,
-        child: SizedBox(
-          height: 46,
-          child: Center(
-            child: AnimatedContainer(
-              duration: Motion.of(context, Motion.rapido),
-              curve: Motion.curva,
-              width: 40,
-              height: 42,
-              decoration: BoxDecoration(
-                gradient: selected ? Pan.gradienteMiel : null,
-                borderRadius: BorderRadius.circular(14),
-                border: today && !selected ? Border.all(color: Pan.miel, width: 1.6) : null,
-                boxShadow: selected
-                    ? const [BoxShadow(color: Color(0x44E8960F), blurRadius: 10, offset: Offset(0, 4))]
-                    : null,
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    '$day',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: selected || today ? FontWeight.w900 : FontWeight.w600,
-                      color: disabled ? const Color(0xFFCDBCA6) : Pan.cacao,
-                    ),
-                  ),
-                  SizedBox(
-                    height: 7,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (var i = 0; i < repartos.clamp(0, 3); i++)
-                          _Dot(color: selected ? Pan.cacao : Pan.caramelo),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Redondea a la hora elegible más cercana (cuartos de hora de 5:00 a 22:00).
 int _nearestChoice(int minutes) =>

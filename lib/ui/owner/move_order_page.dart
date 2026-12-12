@@ -13,8 +13,9 @@ import '../format.dart';
 import '../status_chip.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'day_calendar.dart';
 import 'manual_order_page.dart' show ManualTag;
-import 'order_day_picker.dart';
+import 'order_day_picker.dart' show OrderSlotPicker, OverQuotaNote, orderDayChipLabel;
 
 /// Abre "Cambiar fecha" para un pedido.
 Future<void> openMoveOrder(BuildContext context, BakeryOrder order) => Navigator.of(context)
@@ -92,18 +93,17 @@ class _MoveOrderPageState extends State<MoveOrderPage> {
     });
   }
 
-  Future<void> _pickOtherDate() async {
-    final picked = await pickOrderDate(
-      context,
-      selected: _day,
-      days: _days,
-      daysBack: _daysBack,
-      daysAhead: _daysAhead,
-      title: '¿A qué día lo pasas?',
-    );
-    if (picked == null || !mounted) return;
-    _setDay(picked);
+  /// Tocó una fecha en el calendario: va a su reparto (si hubo varios ese día, al
+  /// que ya tenía o al primero; se cambia con los botones de abajo) o, si ese día
+  /// no hubo reparto, a la fecha sola.
+  void _pickDate(String date) {
+    final same = _repartosOf(date);
+    if (same.isEmpty) return _setDay(date);
+    if (same.any((d) => d.date == _o.deliveryDate)) return _setDay(_o.deliveryDate);
+    _setDay(same.first.date);
   }
+
+  List<DeliveryDay> _repartosOf(String date) => _days.where((d) => d.day == date).toList()..sort(compareDays);
 
   /// "el martes 8 de diciembre, de 9:00 a 10:00" (o "como a las 12:00" si ese día no hubo reparto).
   String _when({bool withPlace = false}) {
@@ -171,6 +171,8 @@ class _MoveOrderPageState extends State<MoveOrderPage> {
           );
     final placeNote = same ? null : movePlaceNote(o, day);
     final short = orderDayChipLabel(_day, _days);
+    final now = DateTime.now();
+    final sameDay = _repartosOf(dayDateOf(_day));
     return Scaffold(
       appBar: AppBar(title: const Text('Cambiar fecha')),
       body: ReadableList(
@@ -209,20 +211,38 @@ class _MoveOrderPageState extends State<MoveOrderPage> {
                     'la Demanda queden bien. No se le avisa a nadie.',
               ),
             const SectionTitle('¿A qué día lo pasas?'),
-            OrderDayChips(
-              days: _days,
-              selected: _day,
-              today: _today,
-              also: o.deliveryDate,
-              onPick: _setDay,
-              onOther: _pickOtherDate,
+            DayCalendar(
+              first: DateTime(now.year, now.month, now.day - _daysBack),
+              last: DateTime(now.year, now.month, now.day + _daysAhead),
+              initialMonth: parseDateKey(dayDateOf(_day)),
+              picked: {dayDateOf(_day)},
+              repartos: {for (final d in _days) d.day: _repartosOf(d.day).length},
+              legend: 'Hubo o hay reparto',
+              onToggle: _pickDate,
             ),
-            const SizedBox(height: 6),
+            // Si ese día hubo más de un reparto, cuál.
+            if (sameDay.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final d in sameDay)
+                      ChoiceChip(
+                        label: Text(repartoShort(d)),
+                        selected: d.date == _day,
+                        onSelected: (_) => _setDay(d.date),
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 10),
             Text(
               day == null
                   ? '${capitalize(dayLabel(_day))} · sin reparto abierto en la app'
                   : dayTitle(_day, _days),
-              style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
             OrderSlotPicker(
