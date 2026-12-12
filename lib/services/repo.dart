@@ -832,18 +832,20 @@ class Repo {
 
   /// Manda un mensaje. Se guarda primero en el celular (sale luego luego en la
   /// conversación) y se sube en cuanto hay señal. El Future termina cuando ya se
-  /// subió; si el servidor lo rechaza, falla.
+  /// subió; si el servidor lo rechaza, falla. [replyTo]: el mensaje que se contesta.
   /// En la misma escritura va el contador de mensajes seguidos del cliente (ver
   /// firestore.rules → sumaUnMensaje): el cliente suma 1 y el dueño lo regresa a 0.
-  Future<void> sendChatMessage(String customerId, String text, {required bool fromOwner}) {
+  Future<void> sendChatMessage(String customerId, String text,
+      {required bool fromOwner, ChatReply? replyTo}) async {
     final chat = _chats.doc(customerId);
     final message = chat.collection('messages').doc();
-    return (_db.batch()
+    Future<void> write({required bool withReply}) => (_db.batch()
           ..set(message, {
             'from': fromOwner ? 'dueno' : 'cliente',
             'text': text,
             'by': currentUid,
             'at': FieldValue.serverTimestamp(),
+            if (withReply && replyTo != null) 'replyTo': replyTo.toMap(),
           })
           ..set(
             chat,
@@ -853,6 +855,14 @@ class Repo {
             SetOptions(merge: true),
           ))
         .commit();
+    try {
+      await write(withReply: true);
+    } on FirebaseException catch (e) {
+      // Si el servidor todavía no conoce las respuestas (reglas sin desplegar),
+      // el mensaje sale igual, nomás sin la cita.
+      if (replyTo == null || e.code != 'permission-denied') rethrow;
+      await write(withReply: false);
+    }
   }
 
   /// Ya leí la conversación: se quita el numerito y el otro ve "Visto".

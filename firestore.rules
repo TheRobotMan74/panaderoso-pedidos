@@ -298,17 +298,26 @@ service cloud.firestore {
       }
 
       match /messages/{msg} {
+        // Respuesta a otro mensaje: su id, de quién era y un pedacito del texto (la cita).
+        function validReply(r) {
+          return r is map
+            && r.keys().hasOnly(['id', 'from', 'text'])
+            && r.id is string && r.id.size() > 0 && r.id.size() <= 100
+            && r.from in ['cliente', 'dueno']
+            && r.text is string && r.text.size() <= 200;
+        }
         allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
         // El cliente escribe en su propio chat (la tablet del mercadito no; tampoco si
         // está bloqueado o no ha confirmado su correo), sumando 1 a sus seguidos en la
         // misma escritura. El dueño escribe en cualquiera.
         allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['from', 'text', 'by', 'at'])
+          && request.resource.data.keys().hasOnly(['from', 'text', 'by', 'at', 'replyTo'])
           && request.resource.data.by == request.auth.uid
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 1000
           && request.resource.data.at == request.time
+          && (!('replyTo' in request.resource.data) || validReply(request.resource.data.replyTo))
           && ((request.resource.data.from == 'cliente'
                 && request.auth.uid == uid
                 && clienteActivo()

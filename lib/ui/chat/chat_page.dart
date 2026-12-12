@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -72,6 +73,10 @@ class _ChatPageState extends State<ChatPage> {
       widget.asOwner ? Repo.instance.userStream(widget.customerId) : const Stream.empty();
   late final _text = TextEditingController(text: widget.draft);
   late final _lifecycle = AppLifecycleListener(onResume: () => _markRead(_last));
+  final _focus = FocusNode();
+
+  /// El mensaje que se está contestando (sale arriba de la caja de texto).
+  ChatReply? _replying;
 
   ChatThread? _last;
   bool _marking = false;
@@ -90,6 +95,7 @@ class _ChatPageState extends State<ChatPage> {
     if (Push.openChat == widget.customerId) Push.openChat = _previousOpen;
     _lifecycle.dispose();
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -106,20 +112,31 @@ class _ChatPageState extends State<ChatPage> {
         .whenComplete(() => _marking = false);
   }
 
+  /// Contestar [m]: sale la cita arriba de la caja y se abre el teclado.
+  void _reply(ChatMessage m) {
+    setState(() => _replying = replyTo(m));
+    _focus.requestFocus();
+  }
+
   void _send() {
     final text = cleanChatText(_text.text);
     if (text == null) return;
     // Ya mandó sus 10 seguidos: el servidor no lo dejaría (ver firestore.rules).
     if (!widget.asOwner && chatLimitReached(_last)) return;
+    final reply = _replying;
     _text.clear();
+    if (reply != null) setState(() => _replying = null);
     HapticFeedback.selectionClick();
     final messenger = ScaffoldMessenger.of(context);
     // Sin esperar: el mensaje sale luego luego y se sube solo en cuanto hay señal.
     unawaited(
       Repo.instance
-          .sendChatMessage(widget.customerId, text, fromOwner: widget.asOwner)
+          .sendChatMessage(widget.customerId, text, fromOwner: widget.asOwner, replyTo: reply)
           .catchError((Object e) {
-        if (mounted && _text.text.trim().isEmpty) _text.text = text;
+        if (mounted && _text.text.trim().isEmpty) {
+          _text.text = text;
+          if (_replying == null && reply != null) setState(() => _replying = reply);
+        }
         messenger.showSnackBar(
           const SnackBar(content: Text('No se pudo mandar el mensaje. Inténtalo otra vez en un momento.')),
         );
@@ -238,6 +255,8 @@ class _ChatPageState extends State<ChatPage> {
                               thread: thread,
                               asOwner: widget.asOwner,
                               now: DateTime.now(),
+                              otherName: name,
+                              onReply: _reply,
                               empty: widget.asOwner
                                   ? ChatEmpty.owner(name: name)
                                   : ChatEmpty.customer(
@@ -257,8 +276,14 @@ class _ChatPageState extends State<ChatPage> {
                         if (hint != null) ChatLeftHint(hint),
                         ChatComposer(
                           controller: _text,
+                          focusNode: _focus,
                           onSend: _send,
                           quickReplies: widget.asOwner ? ownerQuickReplies : const [],
+                          replyTo: _replying,
+                          replyAuthor: _replying == null
+                              ? ''
+                              : replyAuthor(_replying!, asOwner: widget.asOwner, otherName: name),
+                          onCancelReply: () => setState(() => _replying = null),
                         ),
                       ],
                     ],
@@ -449,8 +474,10 @@ class ChatHeader extends StatelessWidget {
 }
 
 /// La conversación: burbujas con separadores de día. La más nueva queda abajo
-/// y la lista empieza abajo (como en WhatsApp).
-class ChatConversation extends StatelessWidget {
+/// y la lista empieza abajo (como en WhatsApp). Cada burbuja se puede contestar
+/// (deslizarla a la derecha o mantenerla presionada → Responder) y al tocar una
+/// cita se va hasta el mensaje original.
+class ChatConversation extends StatefulWidget {
   final List<ChatMessage> messages;
   final ChatThread? thread;
   final bool asOwner;
@@ -458,6 +485,12 @@ class ChatConversation extends StatelessWidget {
 
   /// Lo que se ve si todavía no hay mensajes.
   final Widget empty;
+
+  /// Nombre del otro, para las citas: el cliente (si [asOwner]) o el dueño.
+  final String otherName;
+
+  /// Contestar un mensaje. Null: no se puede contestar (solo copiar).
+  final ValueChanged<ChatMessage>? onReply;
   const ChatConversation({
     super.key,
     required this.messages,
@@ -465,12 +498,75 @@ class ChatConversation extends StatelessWidget {
     required this.asOwner,
     required this.now,
     required this.empty,
+    this.otherName = '',
+    this.onReply,
   });
 
   @override
+  State<ChatConversation> createState() => _ChatConversationState();
+}
+
+class _ChatConversationState extends State<ChatConversation> {
+  final _scroll = ScrollController();
+  final _keys = <String, GlobalKey>{};
+
+  /// El mensaje que se ilumina un ratito al llegar a él desde una cita.
+  String? _flash;
+  Timer? _flashTimer;
+  bool _going = false;
+
+  GlobalKey _keyFor(String id) => _keys.putIfAbsent(id, GlobalKey.new);
+
+  @override
+  void dispose() {
+    _flashTimer?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Sube por la conversación hasta el mensaje [id] y lo ilumina.
+  Future<void> _goTo(String id) async {
+    if (_going) return;
+    if (!widget.messages.any((m) => m.id == id)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Ese mensaje ya es muy viejo y no se ve aquí.')),
+      );
+      return;
+    }
+    final duration = Motion.of(context, Motion.medio);
+    _going = true;
+    try {
+      // La lista solo arma lo que está cerca de la pantalla: se va subiendo de a
+      // pedazos hasta que el mensaje aparece y luego se acomoda a media pantalla.
+      for (var i = 0; i < 200 && mounted; i++) {
+        final target = _keys[id]?.currentContext;
+        if (target != null && target.mounted) {
+          await Scrollable.ensureVisible(target, alignment: 0.4, duration: duration, curve: Motion.curva);
+          if (!mounted) return;
+          _flashTimer?.cancel();
+          setState(() => _flash = id);
+          _flashTimer = Timer(const Duration(milliseconds: 1500), () {
+            if (mounted) setState(() => _flash = null);
+          });
+          return;
+        }
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        if (pos.pixels >= pos.maxScrollExtent) return;
+        _scroll.jumpTo(math.min(pos.pixels + pos.viewportDimension * 0.8, pos.maxScrollExtent));
+        await WidgetsBinding.instance.endOfFrame;
+      }
+    } finally {
+      _going = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (messages.isEmpty) return empty;
-    final rows = chatRows(messages, now);
+    final asOwner = widget.asOwner;
+    final thread = widget.thread;
+    if (widget.messages.isEmpty) return widget.empty;
+    final rows = chatRows(widget.messages, widget.now);
     // El último mensaje mío ya subido: debajo lleva "Visto" si el otro ya lo vio.
     ChatMessage? lastMine;
     for (final r in rows.reversed) {
@@ -481,25 +577,35 @@ class ChatConversation extends StatelessWidget {
     }
     final seen = lastMine != null && seenByOther(lastMine, thread, asOwner: asOwner);
     final reversed = rows.reversed.toList();
+    final onReply = widget.onReply;
     return LayoutBuilder(builder: (context, c) {
       final pad = ReadableList.pad(c.maxWidth, const EdgeInsets.fromLTRB(12, 12, 12, 12), maxWidth: 760);
       final bubbleMax = (c.maxWidth - pad.horizontal) * 0.8;
       return ListView.builder(
+        controller: _scroll,
         reverse: true,
         padding: pad,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         itemCount: reversed.length,
         itemBuilder: (context, i) => switch (reversed[i]) {
           ChatDayRow(:final label) => _DayChip(label),
-          ChatMessageRow(:final message, :final first, :final last) => ChatBubble(
-              key: ValueKey(message.id),
-              message: message,
-              mine: message.fromOwner == asOwner,
-              first: first,
-              last: last,
-              maxWidth: bubbleMax,
-              read: message.fromOwner == asOwner && seenByOther(message, thread, asOwner: asOwner),
-              seen: seen && identical(message, lastMine),
+          ChatMessageRow(:final message, :final first, :final last) => KeyedSubtree(
+              key: _keyFor(message.id),
+              child: ChatBubble(
+                message: message,
+                mine: message.fromOwner == asOwner,
+                first: first,
+                last: last,
+                maxWidth: bubbleMax,
+                read: message.fromOwner == asOwner && seenByOther(message, thread, asOwner: asOwner),
+                seen: seen && identical(message, lastMine),
+                highlight: _flash == message.id,
+                replyAuthor: message.replyTo == null
+                    ? ''
+                    : replyAuthor(message.replyTo!, asOwner: asOwner, otherName: widget.otherName),
+                onReply: onReply == null ? null : () => onReply(message),
+                onQuoteTap: message.replyTo == null ? null : () => _goTo(message.replyTo!.id),
+              ),
             ),
         },
       );
@@ -524,6 +630,7 @@ class _DayChip extends StatelessWidget {
 }
 
 /// Una burbuja. Las mías van a la derecha y de miel; las del otro a la izquierda, blancas.
+/// Si es respuesta a otro mensaje, arriba lleva la cita (tocarla lleva al original).
 class ChatBubble extends StatelessWidget {
   final ChatMessage message;
   final bool mine;
@@ -536,6 +643,19 @@ class ChatBubble extends StatelessWidget {
 
   /// Debajo dice "Visto" (solo el último mensaje mío, si ya lo vio el otro).
   final bool seen;
+
+  /// Se ilumina un ratito (se llegó aquí tocando una cita).
+  final bool highlight;
+
+  /// Quién escribió el mensaje citado ("Tú" o el nombre del otro).
+  final String replyAuthor;
+
+  /// Contestar este mensaje (deslizar a la derecha o mantener presionado → Responder).
+  /// Null: mantener presionado solo copia.
+  final VoidCallback? onReply;
+
+  /// Tocar la cita: ir al mensaje original.
+  final VoidCallback? onQuoteTap;
   const ChatBubble({
     super.key,
     required this.message,
@@ -545,6 +665,10 @@ class ChatBubble extends StatelessWidget {
     required this.maxWidth,
     this.read = false,
     this.seen = false,
+    this.highlight = false,
+    this.replyAuthor = '',
+    this.onReply,
+    this.onQuoteTap,
   });
 
   Future<void> _copy(BuildContext context) async {
@@ -552,6 +676,18 @@ class ChatBubble extends StatelessWidget {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Mensaje copiado')));
     }
+  }
+
+  /// Mantener presionado: Responder o Copiar.
+  Future<void> _menu(BuildContext context) async {
+    HapticFeedback.mediumImpact();
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => ChatMessageMenu(text: message.text),
+    );
+    if (!context.mounted) return;
+    if (pick == ChatMessageMenu.reply) onReply?.call();
+    if (pick == ChatMessageMenu.copy) await _copy(context);
   }
 
   @override
@@ -585,41 +721,71 @@ class ChatBubble extends StatelessWidget {
         ],
       ],
     );
+    final text = Text(
+      message.text,
+      style: const TextStyle(fontSize: 15.5, height: 1.3, color: Pan.cacao),
+    );
+    final reply = message.replyTo;
+    final Widget content = reply == null
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Align(alignment: Alignment.centerLeft, widthFactor: 1, child: text),
+              const SizedBox(height: 2),
+              time,
+            ],
+          )
+        // Con cita: la cita va arriba a todo lo ancho de la burbuja.
+        : IntrinsicWidth(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ChatQuote(
+                  title: replyAuthor,
+                  text: reply.text,
+                  fromMe: reply.fromOwner == message.fromOwner ? mine : !mine,
+                  background: mine ? const Color(0x5CFFFFFF) : Pan.crema,
+                  onTap: onQuoteTap,
+                ),
+                const SizedBox(height: 5),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Align(alignment: Alignment.centerLeft, child: text),
+                ),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Align(alignment: Alignment.centerRight, child: time),
+                ),
+              ],
+            ),
+          );
     final bubble = GestureDetector(
-      onLongPress: () => _copy(context),
+      onLongPress: () => onReply == null ? _copy(context) : _menu(context),
       child: Container(
         constraints: BoxConstraints(maxWidth: maxWidth.clamp(180, 560)),
-        padding: const EdgeInsets.fromLTRB(14, 9, 12, 7),
+        padding:
+            reply == null ? const EdgeInsets.fromLTRB(14, 9, 12, 7) : const EdgeInsets.fromLTRB(6, 6, 6, 7),
         decoration: BoxDecoration(
           gradient: mine ? Pan.gradienteMiel : null,
           color: mine ? null : Pan.papel,
           borderRadius: radius,
           boxShadow: const [BoxShadow(color: Color(0x143B2A1E), blurRadius: 6, offset: Offset(0, 2))],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              widthFactor: 1,
-              child: Text(
-                message.text,
-                style: const TextStyle(fontSize: 15.5, height: 1.3, color: Pan.cacao),
-              ),
-            ),
-            const SizedBox(height: 2),
-            time,
-          ],
-        ),
+        child: content,
       ),
     );
-    return Padding(
+    final row = Padding(
       padding: EdgeInsets.only(top: first ? 6 : 2),
       child: Column(
         crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
-          Opacity(opacity: message.pending ? 0.75 : 1, child: bubble),
+          Opacity(
+            opacity: message.pending ? 0.75 : 1,
+            child: onReply == null ? bubble : _HoverReply(mine: mine, onReply: onReply!, child: bubble),
+          ),
           if (seen)
             const Padding(
               padding: EdgeInsets.only(top: 3, right: 4),
@@ -627,6 +793,277 @@ class ChatBubble extends StatelessWidget {
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Pan.cielo)),
             ),
         ],
+      ),
+    );
+    final lit = AnimatedContainer(
+      duration: Motion.of(context, Motion.lento),
+      curve: Motion.curva,
+      decoration: BoxDecoration(
+        color: highlight ? const Color(0x47F4B41A) : const Color(0x00F4B41A),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: row,
+    );
+    final swipe = onReply;
+    return swipe == null ? lit : SwipeToReply(onReply: swipe, child: lit);
+  }
+}
+
+/// En la compu (con mouse): al pasar el mouse por un mensaje sale a un lado el
+/// botón Responder. En el celular no sale (ahí se desliza o se mantiene presionado).
+class _HoverReply extends StatefulWidget {
+  final bool mine;
+  final VoidCallback onReply;
+  final Widget child;
+  const _HoverReply({required this.mine, required this.onReply, required this.child});
+
+  @override
+  State<_HoverReply> createState() => _HoverReplyState();
+}
+
+class _HoverReplyState extends State<_HoverReply> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = IconButton(
+      tooltip: 'Responder',
+      visualDensity: VisualDensity.compact,
+      icon: const Icon(Icons.reply_rounded, size: 20, color: Pan.caramelo),
+      onPressed: widget.onReply,
+    );
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (_hover && widget.mine) button,
+          Flexible(child: widget.child),
+          if (_hover && !widget.mine) button,
+        ],
+      ),
+    );
+  }
+}
+
+/// La hoja que sale al mantener presionado un mensaje: el mensaje y los botones
+/// Responder y Copiar.
+class ChatMessageMenu extends StatelessWidget {
+  static const reply = 'responder';
+  static const copy = 'copiar';
+
+  final String text;
+  const ChatMessageMenu({super.key, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
+            child: Text(
+              text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Pan.canela),
+            ),
+          ),
+          const Divider(height: 1, color: Pan.harina),
+          ListTile(
+            leading: const Icon(Icons.reply_rounded, color: Pan.caramelo),
+            title: const Text('Responder', style: TextStyle(fontWeight: FontWeight.w700)),
+            onTap: () => Navigator.pop(context, reply),
+          ),
+          ListTile(
+            leading: const Icon(Icons.copy_rounded, color: Pan.caramelo),
+            title: const Text('Copiar', style: TextStyle(fontWeight: FontWeight.w700)),
+            onTap: () => Navigator.pop(context, copy),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+/// La cita de un mensaje: rayita de color, quién lo escribió y un pedacito del texto.
+/// Va arriba de la burbuja que contesta y arriba de la caja de texto mientras se escribe
+/// la respuesta (ahí con ✕ para no contestar).
+class ChatQuote extends StatelessWidget {
+  /// "Tú", el nombre del otro o "Respondiendo a …".
+  final String title;
+  final String text;
+
+  /// El mensaje citado es mío (caramelo) o del otro (ciruela).
+  final bool fromMe;
+  final Color background;
+  final VoidCallback? onTap;
+
+  /// Con ✕ para quitar la cita.
+  final VoidCallback? onClose;
+  const ChatQuote({
+    super.key,
+    required this.title,
+    required this.text,
+    required this.fromMe,
+    required this.background,
+    this.onTap,
+    this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = fromMe ? Pan.caramelo : Pan.ciruela;
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 4, color: color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(9, 6, 10, 7),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13.5, height: 1.25, color: Pan.canela),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (onClose != null)
+                Center(
+                  child: IconButton(
+                    tooltip: 'No contestar',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close_rounded, size: 20, color: Pan.canela),
+                    onPressed: onClose,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Deslizar el mensaje a la derecha para contestarlo (como en WhatsApp): sale la
+/// flechita y, si se jala lo suficiente, vibra y al soltar se contesta.
+class SwipeToReply extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onReply;
+  const SwipeToReply({super.key, required this.child, required this.onReply});
+
+  /// Cuánto hay que jalar para que cuente.
+  static const trigger = 56.0;
+  static const _max = 84.0;
+
+  @override
+  State<SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<SwipeToReply> with SingleTickerProviderStateMixin {
+  late final _ctrl = AnimationController(vsync: this, upperBound: SwipeToReply._max);
+  double _drag = 0;
+  bool _armed = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _update(DragUpdateDetails d) {
+    _drag = math.max(0, _drag + d.delta.dx);
+    // Hasta donde cuenta se mueve igual que el dedo; de ahí en adelante, más duro.
+    const t = SwipeToReply.trigger;
+    final shown = _drag <= t ? _drag : math.min(SwipeToReply._max, t + (_drag - t) * 0.3);
+    _ctrl.value = shown;
+    final armed = shown >= t;
+    if (armed && !_armed) HapticFeedback.lightImpact();
+    _armed = armed;
+  }
+
+  void _end() {
+    if (_armed) widget.onReply();
+    _armed = false;
+    _drag = 0;
+    if (Motion.off(context)) {
+      _ctrl.value = 0;
+    } else {
+      _ctrl.animateTo(0, duration: Motion.medio, curve: Motion.curva);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: _update,
+      onHorizontalDragEnd: (_) => _end(),
+      onHorizontalDragCancel: _end,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        child: widget.child,
+        builder: (context, child) {
+          final dx = _ctrl.value;
+          final t = (dx / SwipeToReply.trigger).clamp(0.0, 1.0);
+          // passthrough: la fila sigue a todo lo ancho (las mías se quedan a la derecha).
+          return Stack(
+            clipBehavior: Clip.none,
+            fit: StackFit.passthrough,
+            children: [
+              if (dx > 0)
+                Positioned(
+                  left: 2,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: Opacity(
+                      opacity: t,
+                      child: Transform.scale(
+                        scale: 0.6 + 0.4 * t,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: t >= 1 ? Pan.mielClara : Pan.harina,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.reply_rounded, size: 20, color: Pan.caramelo),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              Transform.translate(offset: Offset(dx, 0), child: child),
+            ],
+          );
+        },
       ),
     );
   }
@@ -704,13 +1141,28 @@ class ChatEmpty extends StatelessWidget {
 }
 
 /// Caja para escribir y botón de mandar. [quickReplies]: botoncitos que llenan la caja
-/// (solo se ven mientras está vacía).
+/// (solo se ven mientras está vacía). [replyTo]: el mensaje que se está contestando
+/// (sale arriba de la caja, con ✕ para no contestarlo).
 class ChatComposer extends StatelessWidget {
   final TextEditingController controller;
   final VoidCallback onSend;
   final List<String> quickReplies;
-  const ChatComposer(
-      {super.key, required this.controller, required this.onSend, this.quickReplies = const []});
+  final FocusNode? focusNode;
+  final ChatReply? replyTo;
+
+  /// Quién escribió el mensaje que se contesta ("Tú" o el nombre del otro).
+  final String replyAuthor;
+  final VoidCallback? onCancelReply;
+  const ChatComposer({
+    super.key,
+    required this.controller,
+    required this.onSend,
+    this.quickReplies = const [],
+    this.focusNode,
+    this.replyTo,
+    this.replyAuthor = '',
+    this.onCancelReply,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -727,9 +1179,28 @@ class ChatComposer extends StatelessWidget {
             valueListenable: controller,
             builder: (context, value, _) {
               final canSend = value.text.trim().isNotEmpty;
+              final reply = replyTo;
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (reply != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 8, 0),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: ChatQuote(
+                            title: replyAuthor == 'Tú'
+                                ? 'Respondiendo a tu mensaje'
+                                : 'Respondiendo a ${replyAuthor.isEmpty ? 'este mensaje' : replyAuthor}',
+                            text: reply.text,
+                            fromMe: replyAuthor == 'Tú',
+                            background: Pan.crema,
+                            onClose: onCancelReply,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (quickReplies.isNotEmpty && !canSend)
                     // En pantalla ancha, alineados con la caja de texto.
                     Center(
@@ -771,6 +1242,7 @@ class ChatComposer extends StatelessWidget {
                             Expanded(
                               child: TextField(
                                 controller: controller,
+                                focusNode: focusNode,
                                 minLines: 1,
                                 maxLines: 5,
                                 textCapitalization: TextCapitalization.sentences,
