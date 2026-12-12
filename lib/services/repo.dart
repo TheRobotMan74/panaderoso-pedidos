@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../logic/account.dart' show VerifySend;
 import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
@@ -158,6 +159,71 @@ class Repo {
       // Cualquier otra falla se resuelve abajo con el correo de Firebase.
     }
     await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+  }
+
+  // ---------- Protección contra trolls (ver lib/logic/account.dart) ----------
+
+  /// Manda el correo para que el cliente confirme su correo. Primero el bonito de
+  /// Panaderoso (función "mandarVerificacion", sale del Gmail de la panadería); si el
+  /// servidor no puede, el normal de Firebase (en español).
+  Future<VerifySend> sendVerificationEmail() async {
+    try {
+      final r = await FirebaseFunctions.instance
+          .httpsCallable('mandarVerificacion', options: HttpsCallableOptions(timeout: const Duration(seconds: 20)))
+          .call<Object?>();
+      final m = r.data is Map ? r.data as Map : const {};
+      if (m['verificado'] == true) return VerifySend.alreadyVerified;
+      if (m['espera'] == true) return VerifySend.wait;
+      return VerifySend.sent;
+    } catch (_) {
+      // Cualquier falla se resuelve abajo con el correo de Firebase.
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Sin sesión');
+    try {
+      await user.sendEmailVerification();
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'too-many-requests') return VerifySend.wait;
+      rethrow;
+    }
+    return VerifySend.sent;
+  }
+
+  /// ¿Ya tocó el enlace del correo? Le vuelve a preguntar a Firebase. Si ya, renueva
+  /// la sesión (para que el servidor lo deje pedir y escribir luego luego) y quita la
+  /// marca de "falta confirmar" (función "revisarCorreo").
+  Future<bool> reloadEmailVerified() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return false;
+    await user.reload();
+    final fresh = FirebaseAuth.instance.currentUser;
+    if (fresh == null || !fresh.emailVerified) return false;
+    await fresh.getIdToken(true);
+    unawaited(FirebaseFunctions.instance
+        .httpsCallable('revisarCorreo')
+        .call<Object?>()
+        .then((_) {}, onError: (Object _) {}));
+    return true;
+  }
+
+  /// El dueño bloquea (o desbloquea) a un cliente. Lo hace el servidor (función
+  /// "bloquearCliente"): ya no puede pedir, escribir ni ver al repartidor.
+  Future<void> setCustomerBlocked(String uid, bool blocked) =>
+      _ownerCall('bloquearCliente', {'uid': uid, 'bloquear': blocked});
+
+  /// El dueño confirma a mano el correo de un cliente (si no le llega el correo).
+  Future<void> confirmCustomerEmail(String uid) => _ownerCall('confirmarCorreoCliente', {'uid': uid});
+
+  Future<void> _ownerCall(String name, Map<String, Object?> data) async {
+    try {
+      await FirebaseFunctions.instance.httpsCallable(name).call<Object?>(data);
+    } on FirebaseFunctionsException catch (e) {
+      if (e.code == 'not-found') {
+        // La función todavía no está publicada en el servidor.
+        throw const RejectedByServer('Falta publicar esta opción en el servidor (firebase deploy).');
+      }
+      throw RejectedByServer(e.message ?? 'No se pudo. Intenta otra vez.');
+    }
   }
 
   // ---------- Productos ----------
@@ -507,6 +573,13 @@ class Repo {
     );
   }
 
+  /// Cambia la fecha y el horario de un pedido (ver logic/move_order.dart).
+  /// Va directo a Firestore: sin señal se queda en el celular y se sube solo
+  /// después, así que el Future puede tardar. El cupo de los dos días lo recuenta
+  /// el servidor solo.
+  Future<void> moveOrder(String id, Map<String, dynamic> changes) =>
+      _db.collection('orders').doc(id).update({...changes, 'movedAt': FieldValue.serverTimestamp()});
+
   /// Pedidos anotados a mano (para no volver a escribir el teléfono y la
   /// dirección de quien ya te pidió así).
   Stream<List<BakeryOrder>> manualOrders() =>
@@ -760,23 +833,35 @@ class Repo {
   /// Manda un mensaje. Se guarda primero en el celular (sale luego luego en la
   /// conversación) y se sube en cuanto hay señal. El Future termina cuando ya se
   /// subió; si el servidor lo rechaza, falla. [replyTo]: el mensaje que se contesta.
+  /// En la misma escritura va el contador de mensajes seguidos del cliente (ver
+  /// firestore.rules → sumaUnMensaje): el cliente suma 1 y el dueño lo regresa a 0.
   Future<void> sendChatMessage(String customerId, String text,
       {required bool fromOwner, ChatReply? replyTo}) async {
-    final ref = _chats.doc(customerId).collection('messages').doc();
-    Map<String, dynamic> data({required bool withReply}) => {
-          'from': fromOwner ? 'dueno' : 'cliente',
-          'text': text,
-          'by': currentUid,
-          'at': FieldValue.serverTimestamp(),
-          if (withReply && replyTo != null) 'replyTo': replyTo.toMap(),
-        };
+    final chat = _chats.doc(customerId);
+    final message = chat.collection('messages').doc();
+    Future<void> write({required bool withReply}) => (_db.batch()
+          ..set(message, {
+            'from': fromOwner ? 'dueno' : 'cliente',
+            'text': text,
+            'by': currentUid,
+            'at': FieldValue.serverTimestamp(),
+            if (withReply && replyTo != null) 'replyTo': replyTo.toMap(),
+          })
+          ..set(
+            chat,
+            fromOwner
+                ? {'seguidos': 0}
+                : {'seguidos': FieldValue.increment(1), 'ultimoDelCliente': message.id},
+            SetOptions(merge: true),
+          ))
+        .commit();
     try {
-      await ref.set(data(withReply: true));
+      await write(withReply: true);
     } on FirebaseException catch (e) {
       // Si el servidor todavía no conoce las respuestas (reglas sin desplegar),
       // el mensaje sale igual, nomás sin la cita.
       if (replyTo == null || e.code != 'permission-denied') rethrow;
-      await ref.set(data(withReply: false));
+      await write(withReply: false);
     }
   }
 

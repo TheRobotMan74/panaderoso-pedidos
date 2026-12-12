@@ -34,6 +34,13 @@ class AppUser {
   /// null = todavía no sabemos (no ha abierto una versión que lo revise).
   final bool? pushOk;
 
+  /// El dueño lo bloqueó: ya no puede pedir ni escribir (lo pone el servidor).
+  final bool blocked;
+
+  /// Cuenta nueva que todavía no confirma su correo (marca del servidor; ver
+  /// lib/logic/account.dart).
+  final bool emailPending;
+
   const AppUser({
     required this.uid,
     required this.name,
@@ -46,6 +53,8 @@ class AppUser {
     this.reviewSkipped,
     this.savedAddresses = const [],
     this.pushOk,
+    this.blocked = false,
+    this.emailPending = false,
   });
 
   /// Direcciones guardadas (de 1 a [maxAddresses]). La primera es la principal
@@ -80,6 +89,8 @@ class AppUser {
         lng: (m['lng'] as num?)?.toDouble(),
         reviewSkipped: m['reviewSkipped'] as String?,
         pushOk: m['pushOk'] as bool?,
+        blocked: m['bloqueado'] == true,
+        emailPending: m['correoPorConfirmar'] == true,
         savedAddresses: [
           for (final a in (m['addresses'] as List? ?? const []))
             if (a is Map) SavedAddress.fromMap(Map<String, dynamic>.from(a)),
@@ -1238,6 +1249,13 @@ class ChatThread {
   final DateTime? ownerReadAt;
   final DateTime? customerReadAt;
 
+  /// Mensajes seguidos del cliente sin que el dueño le conteste (máximo
+  /// [maxChatStreak] en lib/logic/account.dart; lo revisan las reglas).
+  final int customerStreak;
+
+  /// El dueño bloqueó a este cliente.
+  final bool blocked;
+
   const ChatThread({
     required this.customerId,
     this.customerName = '',
@@ -1249,6 +1267,8 @@ class ChatThread {
     this.unreadCustomer = 0,
     this.ownerReadAt,
     this.customerReadAt,
+    this.customerStreak = 0,
+    this.blocked = false,
   });
 
   factory ChatThread.fromMap(String id, Map<String, dynamic> m) => ChatThread(
@@ -1262,6 +1282,8 @@ class ChatThread {
         unreadCustomer: (m['unreadCustomer'] as num?)?.toInt() ?? 0,
         ownerReadAt: _toDate(m['ownerReadAt']),
         customerReadAt: _toDate(m['customerReadAt']),
+        customerStreak: (m['seguidos'] as num?)?.toInt() ?? 0,
+        blocked: m['bloqueado'] == true,
       );
 }
 

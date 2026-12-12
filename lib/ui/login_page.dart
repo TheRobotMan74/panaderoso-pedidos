@@ -88,7 +88,7 @@ class _LoginPageState extends State<LoginPage> {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned.fill(child: _WarmBackdrop()),
+          const Positioned.fill(child: WarmBackdrop()),
           SafeArea(
             bottom: false,
             child: ReadableList(
@@ -204,8 +204,9 @@ class _LoginPageState extends State<LoginPage> {
 }
 
 /// Fondo crema con dos manchas de miel difuminadas (se pinta una sola vez).
-class _WarmBackdrop extends StatelessWidget {
-  const _WarmBackdrop();
+/// También lo usan las pantallas de confirmar correo y cuenta bloqueada.
+class WarmBackdrop extends StatelessWidget {
+  const WarmBackdrop({super.key});
 
   @override
   Widget build(BuildContext context) => const RepaintBoundary(

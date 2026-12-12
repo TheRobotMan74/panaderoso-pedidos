@@ -20,6 +20,7 @@ import '../widgets.dart';
 import 'day_route_map.dart';
 import 'history_page.dart';
 import 'manual_order_page.dart';
+import 'move_order_page.dart';
 import 'route_editor_page.dart';
 import 'route_map_card.dart';
 
@@ -807,6 +808,14 @@ class _OrderCard extends StatelessWidget {
                                     onPressed: () => openManualOrder(context, editing: o),
                                     icon: const Icon(Icons.edit_rounded, size: 18),
                                     label: const Text('Cambiar'),
+                                  ),
+                                // Pasarlo a otro día, aunque ya esté entregado (los de a mano
+                                // se cambian completos con "Cambiar").
+                                if (!o.manual && o.status != OrderStatus.cancelado)
+                                  OutlinedButton.icon(
+                                    onPressed: () => openMoveOrder(context, o),
+                                    icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+                                    label: const Text('Cambiar fecha'),
                                   ),
                                 if (o.status != OrderStatus.entregado)
                                   TextButton(

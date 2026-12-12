@@ -6,13 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../logic/account.dart';
 import '../../logic/chat.dart';
 import '../../models.dart';
 import '../../services/push.dart';
 import '../../services/repo.dart';
-import '../customer/contact_card.dart' show contactNameOf, initialsOf;
+import '../customer/contact_card.dart' show contactNameOf, contactPhoneOf, initialsOf;
 import '../customer/my_orders_page.dart' show whatsAppUrl;
 import '../format.dart';
+import '../owner/block_customer.dart';
 import '../push_reminder.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -65,6 +67,10 @@ class _ChatPageState extends State<ChatPage> {
   late final _thread = Repo.instance.chat(widget.customerId).asBroadcastStream();
   late final _messages = Repo.instance.chatMessages(widget.customerId);
   late final _config = Repo.instance.config();
+
+  /// Para el dueño: los datos del cliente (si está bloqueado).
+  late final Stream<AppUser?> _customer =
+      widget.asOwner ? Repo.instance.userStream(widget.customerId) : const Stream.empty();
   late final _text = TextEditingController(text: widget.draft);
   late final _lifecycle = AppLifecycleListener(onResume: () => _markRead(_last));
   final _focus = FocusNode();
@@ -115,6 +121,8 @@ class _ChatPageState extends State<ChatPage> {
   void _send() {
     final text = cleanChatText(_text.text);
     if (text == null) return;
+    // Ya mandó sus 10 seguidos: el servidor no lo dejaría (ver firestore.rules).
+    if (!widget.asOwner && chatLimitReached(_last)) return;
     final reply = _replying;
     _text.clear();
     if (reply != null) setState(() => _replying = null);
@@ -154,93 +162,244 @@ class _ChatPageState extends State<ChatPage> {
                 : contact;
             final phone =
                 widget.asOwner ? (thread?.phone.isNotEmpty == true ? thread!.phone : widget.phone) : '';
-            return Scaffold(
-              appBar: AppBar(
-                toolbarHeight: 64,
-                titleSpacing: 0,
-                title: ChatHeader(
-                  name: name.isEmpty ? 'Cliente' : name,
-                  subtitle: widget.asOwner
-                      ? (phone.isEmpty ? 'Cliente' : prettyPhone(phone))
-                      : 'Panaderoso · te contesta aquí mismo',
-                ),
-                actions: [
-                  if (widget.asOwner && phone.isNotEmpty) ...[
-                    IconButton(
-                      tooltip: 'WhatsApp',
-                      icon: const Icon(Icons.chat_rounded),
-                      onPressed: () => launchUrl(whatsAppUrl(phone, ''), mode: LaunchMode.externalApplication)
-                          .catchError((_) => false),
+            return StreamBuilder<AppUser?>(
+              stream: _customer,
+              builder: (context, userSnap) {
+                final blocked = widget.asOwner && (userSnap.data?.blocked ?? thread?.blocked ?? false);
+                final limit = !widget.asOwner && chatLimitReached(thread);
+                final hint = widget.asOwner ? null : chatLeftHint(thread);
+                return Scaffold(
+                  appBar: AppBar(
+                    toolbarHeight: 64,
+                    titleSpacing: 0,
+                    title: ChatHeader(
+                      name: name.isEmpty ? 'Cliente' : name,
+                      subtitle: widget.asOwner
+                          ? (phone.isEmpty ? 'Cliente' : prettyPhone(phone))
+                          : 'Panaderoso · te contesta aquí mismo',
                     ),
-                    IconButton(
-                      tooltip: 'Llamar',
-                      icon: const Icon(Icons.call_rounded),
+                    actions: [
+                      if (widget.asOwner && phone.isNotEmpty) ...[
+                        IconButton(
+                          tooltip: 'WhatsApp',
+                          icon: const Icon(Icons.chat_rounded),
+                          onPressed: () =>
+                              launchUrl(whatsAppUrl(phone, ''), mode: LaunchMode.externalApplication)
+                                  .catchError((_) => false),
+                        ),
+                        IconButton(
+                          tooltip: 'Llamar',
+                          icon: const Icon(Icons.call_rounded),
+                          onPressed: () =>
+                              launchUrl(Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'\D'), '')))
+                                  .catchError((_) => false),
+                        ),
+                      ],
+                      if (widget.asOwner)
+                        PopupMenuButton<String>(
+                          tooltip: 'Más opciones',
+                          onSelected: (_) => confirmBlockCustomer(
+                            context,
+                            uid: widget.customerId,
+                            name: name,
+                            block: !blocked,
+                          ),
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'bloquear',
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(blocked ? Icons.lock_open_rounded : Icons.block_rounded,
+                                    color: blocked ? Pan.salvia : Pan.terracota),
+                                title: Text(blocked ? 'Desbloquear' : 'Bloquear a este cliente'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(width: 4),
+                    ],
+                  ),
+                  body: Column(
+                    children: [
+                      if (blocked)
+                        ChatBlockedBanner(
+                          name: name,
+                          onUnblock: () => confirmBlockCustomer(
+                            context,
+                            uid: widget.customerId,
+                            name: name,
+                            block: false,
+                          ),
+                        ),
+                      if (!widget.asOwner && !kIsWeb)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(12, 4, 12, 0),
+                          child: PushReminder(
+                            compact: true,
+                            compactText: 'Préndelos y te avisamos en cuanto te contesten.',
+                          ),
+                        ),
+                      Expanded(
+                        child: StreamBuilder<List<ChatMessage>>(
+                          stream: _messages,
+                          builder: (context, snap) {
+                            if (snap.hasError) {
+                              return const EmptyState(
+                                title: 'No se pudo abrir el chat',
+                                message: 'Revisa tu internet y vuelve a entrar.',
+                              );
+                            }
+                            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                            return ChatConversation(
+                              messages: snap.data!,
+                              thread: thread,
+                              asOwner: widget.asOwner,
+                              now: DateTime.now(),
+                              otherName: name,
+                              onReply: _reply,
+                              empty: widget.asOwner
+                                  ? ChatEmpty.owner(name: name)
+                                  : ChatEmpty.customer(
+                                      name: contact,
+                                      onPick: (s) {
+                                        _text.text = s;
+                                        _text.selection = TextSelection.collapsed(offset: s.length);
+                                      },
+                                    ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (limit)
+                        ChatLimitNotice(phone: contactPhoneOf(cfgSnap.data))
+                      else ...[
+                        if (hint != null) ChatLeftHint(hint),
+                        ChatComposer(
+                          controller: _text,
+                          focusNode: _focus,
+                          onSend: _send,
+                          quickReplies: widget.asOwner ? ownerQuickReplies : const [],
+                          replyTo: _replying,
+                          replyAuthor: _replying == null
+                              ? ''
+                              : replyAuthor(_replying!, asOwner: widget.asOwner, otherName: name),
+                          onCancelReply: () => setState(() => _replying = null),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Para el dueño, arriba del chat de un cliente que bloqueó.
+class ChatBlockedBanner extends StatelessWidget {
+  final String name;
+  final VoidCallback onUnblock;
+  const ChatBlockedBanner({super.key, required this.name, required this.onUnblock});
+
+  @override
+  Widget build(BuildContext context) {
+    final who = name.trim().isEmpty ? 'este cliente' : name.trim().split(RegExp(r'\s+')).first;
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFF8E1DC),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      child: Row(
+        children: [
+          const Icon(Icons.block_rounded, color: Pan.terracota, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Bloqueaste a $who: ya no te puede escribir ni hacer pedidos.',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: Pan.terracota, height: 1.3),
+            ),
+          ),
+          TextButton(onPressed: onUnblock, child: const Text('Desbloquear')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Para el cliente, arriba de la caja de texto: cuántos mensajes le quedan.
+class ChatLeftHint extends StatelessWidget {
+  final String text;
+  const ChatLeftHint(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        color: Pan.mielClara.withValues(alpha: 0.6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Pan.tostado),
+        ),
+      );
+}
+
+/// En lugar de la caja de texto cuando el cliente ya mandó sus [maxChatStreak]
+/// mensajes seguidos sin respuesta.
+class ChatLimitNotice extends StatelessWidget {
+  /// Para "Llamar" si es urgente.
+  final String phone;
+  const ChatLimitNotice({super.key, required this.phone});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: Pan.papel,
+      child: Container(
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Pan.harina))),
+        child: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    const Text('⏳', style: TextStyle(fontSize: 26)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('Ya mandaste $maxChatStreak mensajes seguidos',
+                              style: theme.textTheme.titleSmall!.copyWith(color: Pan.cacao)),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Cuando te contesten podrás escribir más. ¿Es urgente? Llámanos.',
+                            style: theme.textTheme.bodySmall!.copyWith(color: Pan.canela),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.call_rounded, size: 20),
+                      label: const Text('Llamar'),
                       onPressed: () =>
                           launchUrl(Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'\D'), '')))
                               .catchError((_) => false),
                     ),
                   ],
-                  const SizedBox(width: 4),
-                ],
+                ),
               ),
-              body: Column(
-                children: [
-                  if (!widget.asOwner && !kIsWeb)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(12, 4, 12, 0),
-                      child: PushReminder(
-                        compact: true,
-                        compactText: 'Préndelos y te avisamos en cuanto te contesten.',
-                      ),
-                    ),
-                  Expanded(
-                    child: StreamBuilder<List<ChatMessage>>(
-                      stream: _messages,
-                      builder: (context, snap) {
-                        if (snap.hasError) {
-                          return const EmptyState(
-                            title: 'No se pudo abrir el chat',
-                            message: 'Revisa tu internet y vuelve a entrar.',
-                          );
-                        }
-                        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-                        return ChatConversation(
-                          messages: snap.data!,
-                          thread: thread,
-                          asOwner: widget.asOwner,
-                          now: DateTime.now(),
-                          otherName: name,
-                          onReply: _reply,
-                          empty: widget.asOwner
-                              ? ChatEmpty.owner(name: name)
-                              : ChatEmpty.customer(
-                                  name: contact,
-                                  onPick: (s) {
-                                    _text.text = s;
-                                    _text.selection = TextSelection.collapsed(offset: s.length);
-                                  },
-                                ),
-                        );
-                      },
-                    ),
-                  ),
-                  ChatComposer(
-                    controller: _text,
-                    focusNode: _focus,
-                    onSend: _send,
-                    quickReplies: widget.asOwner ? ownerQuickReplies : const [],
-                    replyTo: _replying,
-                    replyAuthor: _replying == null
-                        ? ''
-                        : replyAuthor(_replying!, asOwner: widget.asOwner, otherName: name),
-                    onCancelReply: () => setState(() => _replying = null),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

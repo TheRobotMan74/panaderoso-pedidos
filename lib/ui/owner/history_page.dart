@@ -13,6 +13,7 @@ import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'manual_order_page.dart';
+import 'move_order_page.dart';
 import 'orders_page.dart' show DeleteOrderButton;
 
 /// Historial: los días ya repartidos, mes por mes, con lo que se vendió.
@@ -638,6 +639,21 @@ class _OrderSheetState extends State<_OrderSheet> {
                         },
                   icon: const Icon(Icons.edit_rounded),
                   label: const Text('Cambiar pedido'),
+                ),
+              ),
+            // Si quedó en el día equivocado (por ejemplo, el cliente puso otra fecha).
+            if (!o.manual && !cancelled)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          final nav = Navigator.of(context)..pop();
+                          nav.push(MaterialPageRoute<void>(builder: (_) => MoveOrderPage(order: o)));
+                        },
+                  icon: const Icon(Icons.edit_calendar_rounded),
+                  label: const Text('Cambiar fecha'),
                 ),
               ),
           ],
