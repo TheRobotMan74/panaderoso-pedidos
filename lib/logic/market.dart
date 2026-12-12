@@ -89,6 +89,19 @@ Map<String, int> remainingByUnit(List<MarketUnit> units, Iterable<MarketSale> sa
   return {for (final u in units) u.key: (u.brought - (sold[u.key] ?? 0)).clamp(0, 1 << 30)};
 }
 
+/// Los botones con lo que todavía queda arriba y los agotados hasta el fondo.
+/// Cada grupo se queda en el orden del mercadito, así nada brinca de lugar
+/// más que lo que se acaba (o lo que vuelve a haber).
+List<MarketUnit> soldOutLast(List<MarketUnit> units, Map<String, int> remaining) {
+  bool out(MarketUnit u) => (remaining[u.key] ?? 0) <= 0;
+  return [
+    for (final u in units)
+      if (!out(u)) u,
+    for (final u in units)
+      if (out(u)) u,
+  ];
+}
+
 /// Marca de las piezas regaladas en el mercadito (campo "regalo" del renglón).
 const marketGift = 'mercadito';
 
