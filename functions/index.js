@@ -688,6 +688,8 @@ async function revisarVersion(uid, app) {
 // Regresa { id, regalos, saldoUsado, resumen } o { yaTenia: true, id } o { yaRespondida: true }.
 async function crearPedido(uid, d, opts = {}) {
   const sug = opts.sugerencia || null;
+  // Cuenta bloqueada por el dueño o nueva sin correo confirmado: no pide (ver revisarCliente).
+  await revisarCliente(uid);
 
   const date = d.deliveryDate;
   if (typeof date !== 'string' || !DIA_RE.test(date)) {
@@ -1361,7 +1363,7 @@ const { getAuth } = require('firebase-admin/auth');
 const nodemailer = require('nodemailer');
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { correoRecuperacion } = require('./correo');
+const { correoRecuperacion, correoVerificacion } = require('./correo');
 
 const correoGmail = defineSecret('CORREO_GMAIL');
 const claveGmail = defineSecret('CLAVE_GMAIL');
@@ -1653,6 +1655,8 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
 
     let motivo = null;
     let r = null;
+    // A una cuenta que bloqueaste no se le hace el pedido ni se le avisa nada.
+    let bloqueado = false;
     const reparto = repartoParaSugerencia(s, repartos);
     if (!reparto) {
       const otro = puntoDelDia(repartos[0]);
@@ -1677,6 +1681,8 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
       } catch (e) {
         if (!(e instanceof HttpsError)) logger.error('pedido de día pedido', uid, e);
         motivo = e instanceof HttpsError ? e.message : 'Algo falló al hacer tu pedido.';
+        bloqueado = !!(e instanceof HttpsError && e.details && e.details.bloqueado);
+        if (bloqueado) motivo = 'Está bloqueado.';
       }
     }
     if (r && r.yaRespondida) continue;
@@ -1692,6 +1698,7 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
     } else {
       if (!(await contestarSugerencia(doc.ref, { estado: 'fallo', motivo: texto(motivo, 300) }))) continue;
       res.fallos.push({ nombre: nombre(doc), motivo });
+      if (bloqueado) continue;
       llego = await avisarSinTronar(uid, `Abrimos el ${dia}, pero tu pedido no se pudo hacer`,
         `${motivo} Entra a la app para pedirlo tú 🐻`, { tag });
     }
@@ -1746,6 +1753,9 @@ exports.avisoMensajeChat = onDocumentCreated('chats/{uid}/messages/{id}', async 
       cambios.lastText = texto.slice(0, MAX_RESUMEN_CHAT);
       cambios.lastFrom = delDueno ? 'dueno' : 'cliente';
       cambios.lastAt = at;
+      // Ya le contestaste: vuelve a poder mandar sus mensajes seguidos (ver firestore.rules).
+      // La app del dueño ya lo hace al mandar; esto es por si es una versión vieja.
+      if (delDueno) cambios.seguidos = 0;
     }
     tx.set(chatRef, cambios, { merge: true });
     return true;
@@ -1890,5 +1900,252 @@ exports.asignarCaja = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) 
     email,
     name: actual.get('name') || 'Mercadito',
   }, { merge: true });
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------------------
+// Protección contra trolls: bloquear clientes y confirmar el correo
+// ---------------------------------------------------------------------------
+// - Bloquear: el dueño bloquea una cuenta (en el chat o en Clientes) con
+//   bloquearCliente. Queda users/{uid}.bloqueado = true: ya no puede pedir (aquí,
+//   en revisarCliente), ni mandar mensajes, opiniones, ideas de pan ni pedir días,
+//   ni ver por dónde va el repartidor (firestore.rules). Se guarda también la huella
+//   de su correo (correosBloqueados): si borra su cuenta y hace otra con el mismo
+//   correo, la cuenta nueva sale bloqueada.
+// - Confirmar el correo: las cuentas creadas desde VERIFICAR_DESDE tienen que
+//   confirmar su correo antes de pedir o escribir. Las de antes no (ya eran
+//   clientes). Al crear su perfil, el servidor les pone users/{uid}.correoPorConfirmar
+//   = true (marcarCuentaNueva), que es lo que revisan las reglas. El correo sale
+//   del Gmail de la panadería (mandarVerificacion). Si a alguien no le llega, el
+//   dueño lo puede confirmar a mano (confirmarCorreoCliente).
+// - La cuenta del dueño y la de la caja del mercadito (tienen role) no se tocan.
+
+// Medianoche del 12 de diciembre de 2026 en Monterrey. Igual que verifyEmailSince
+// en lib/logic/account.dart.
+const VERIFICAR_DESDE = Date.parse('2026-12-12T06:00:00Z');
+
+const MENSAJE_BLOQUEADO = 'Esta cuenta está bloqueada y ya no puede hacer pedidos. '
+  + 'Si crees que es un error, comunícate con Panaderoso.';
+const MENSAJE_CONFIRMAR = 'Antes de pedir, confirma tu correo con el enlace que te mandamos. '
+  + 'Si no te sale cómo, cierra la app por completo y ábrela otra vez.';
+
+// Las cuentas nuevas (creadas desde VERIFICAR_DESDE) que no han confirmado su correo.
+function debeConfirmarCorreo(cuenta) {
+  if (!cuenta || cuenta.emailVerified) return false;
+  const creada = Date.parse((cuenta.metadata && cuenta.metadata.creationTime) || '');
+  return Number.isFinite(creada) && creada >= VERIFICAR_DESDE;
+}
+
+// Para guardar un correo sin guardarlo tal cual.
+const huellaCorreo = (email) => crypto.createHash('sha256')
+  .update(String(email || '').trim().toLowerCase()).digest('hex');
+
+// Antes de cada pedido de un cliente: que no esté bloqueado y que ya haya
+// confirmado su correo si su cuenta es nueva. Si no, lo rechaza con el motivo
+// (las versiones viejas de la app enseñan el mensaje tal cual).
+async function revisarCliente(uid) {
+  const perfil = await getFirestore().collection('users').doc(uid).get();
+  if (perfil.get('bloqueado') === true) {
+    throw new HttpsError('failed-precondition', MENSAJE_BLOQUEADO, { bloqueado: true });
+  }
+  if (perfil.get('role')) return; // dueño o caja
+  let cuenta;
+  try {
+    cuenta = await getAuth().getUser(uid);
+  } catch (e) {
+    logger.warn('revisarCliente: no se pudo leer la cuenta', e);
+    return;
+  }
+  if (debeConfirmarCorreo(cuenta) || (perfil.get('correoPorConfirmar') === true && !cuenta.emailVerified)) {
+    throw new HttpsError('failed-precondition', MENSAJE_CONFIRMAR, { verificar: true });
+  }
+}
+
+// Al crear su perfil (users/{uid}) una cuenta nueva: si tiene que confirmar su
+// correo, se le pone la marca; si su correo estaba bloqueado, sale bloqueada.
+exports.marcarCuentaNueva = onDocumentCreated('users/{uid}', async (event) => {
+  const datos = event.data?.data();
+  if (!datos || datos.role) return;
+  const { uid } = event.params;
+  let cuenta;
+  try {
+    cuenta = await getAuth().getUser(uid);
+  } catch (e) {
+    logger.warn('marcarCuentaNueva: no se pudo leer la cuenta', e);
+    return;
+  }
+  const cambios = {};
+  if (debeConfirmarCorreo(cuenta)) cambios.correoPorConfirmar = true;
+  if (cuenta.email) {
+    const ya = await getFirestore().collection('correosBloqueados').doc(huellaCorreo(cuenta.email)).get();
+    if (ya.exists) {
+      cambios.bloqueado = true;
+      cambios.bloqueadoEn = FieldValue.serverTimestamp();
+    }
+  }
+  if (Object.keys(cambios).length === 0) return;
+  await event.data.ref.set(cambios, { merge: true });
+  logger.info('cuenta nueva marcada', { uid, ...cambios, bloqueadoEn: undefined });
+});
+
+// El dueño bloquea (o desbloquea, con bloquear: false) a un cliente.
+// { uid, bloquear } → { ok }.
+exports.bloquearCliente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('bloquearCliente', req);
+  const yo = req.auth && req.auth.uid;
+  if (!(await esDueno(yo))) throw new HttpsError('permission-denied', 'Solo el dueño puede bloquear cuentas.');
+  const d = req.data || {};
+  const uid = d.uid;
+  if (typeof uid !== 'string' || !uid || uid.includes('/') || uid.length > 128) {
+    throw new HttpsError('invalid-argument', 'Falta el cliente.');
+  }
+  if (uid === yo) throw new HttpsError('failed-precondition', 'No te puedes bloquear a ti mismo 😅');
+  const bloquear = d.bloquear !== false;
+  const db = getFirestore();
+  const ref = db.collection('users').doc(uid);
+  const perfil = await ref.get();
+  if (!perfil.exists) throw new HttpsError('failed-precondition', 'No encontramos a ese cliente (¿borró su cuenta?).');
+  if (perfil.get('role')) throw new HttpsError('failed-precondition', 'Esa cuenta no es de un cliente.');
+
+  let email = '';
+  try {
+    email = (await getAuth().getUser(uid)).email || '';
+  } catch (e) {
+    logger.warn('bloquearCliente: no se pudo leer la cuenta', e);
+  }
+  const lote = db.batch();
+  if (bloquear) {
+    lote.set(ref, { bloqueado: true, bloqueadoEn: FieldValue.serverTimestamp() }, { merge: true });
+    if (email) lote.set(db.collection('correosBloqueados').doc(huellaCorreo(email)), { en: FieldValue.serverTimestamp() });
+  } else {
+    lote.set(ref, { bloqueado: FieldValue.delete(), bloqueadoEn: FieldValue.delete() }, { merge: true });
+    if (email) lote.delete(db.collection('correosBloqueados').doc(huellaCorreo(email)));
+  }
+  // En la bandeja del chat sale "Bloqueado".
+  const chat = db.collection('chats').doc(uid);
+  if ((await chat.get()).exists) lote.set(chat, { bloqueado: bloquear ? true : FieldValue.delete() }, { merge: true });
+  await lote.commit();
+  // Que deje de ver por dónde va el repartidor (las reglas ya no lo dejan, esto es por si acaso).
+  if (bloquear) {
+    await db.collection('tracking').doc('current')
+      .update({ viewers: FieldValue.arrayRemove(uid) })
+      .catch(() => {});
+  }
+  logger.info(bloquear ? 'cliente bloqueado' : 'cliente desbloqueado', { uid });
+  return { ok: true };
+});
+
+// El dueño confirma a mano el correo de un cliente (por ejemplo, si no le llega el
+// correo y te habló por teléfono). { uid } → { ok }.
+exports.confirmarCorreoCliente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('confirmarCorreoCliente', req);
+  if (!(await esDueno(req.auth && req.auth.uid))) {
+    throw new HttpsError('permission-denied', 'Solo el dueño puede confirmar correos.');
+  }
+  const uid = (req.data || {}).uid;
+  if (typeof uid !== 'string' || !uid || uid.includes('/') || uid.length > 128) {
+    throw new HttpsError('invalid-argument', 'Falta el cliente.');
+  }
+  try {
+    await getAuth().updateUser(uid, { emailVerified: true });
+  } catch (e) {
+    if (e.code === 'auth/user-not-found') throw new HttpsError('failed-precondition', 'Esa cuenta ya no existe.');
+    throw e;
+  }
+  const ref = getFirestore().collection('users').doc(uid);
+  if ((await ref.get()).get('correoPorConfirmar') === true) {
+    await ref.update({ correoPorConfirmar: FieldValue.delete() });
+  }
+  logger.info('correo confirmado a mano', { uid });
+  return { ok: true };
+});
+
+// El cliente ya tocó el enlace del correo: se le quita la marca de "falta confirmar"
+// (las reglas ya lo dejaban por su sesión; esto es para que el dueño ya no vea el aviso
+// en Clientes). → { verificado }.
+exports.revisarCorreo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('revisarCorreo', req);
+  const uid = req.auth && req.auth.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Inicia sesión.');
+  const cuenta = await getAuth().getUser(uid);
+  if (!cuenta.emailVerified) return { verificado: false };
+  const ref = getFirestore().collection('users').doc(uid);
+  if ((await ref.get()).get('correoPorConfirmar') === true) {
+    await ref.update({ correoPorConfirmar: FieldValue.delete() });
+  }
+  return { verificado: true };
+});
+
+// Manda el correo para confirmar el correo de la cuenta, desde el Gmail de la panadería.
+// → { ok, verificado? (ya estaba), espera? (ya se mandaron varios hace poco) }.
+// Si falla, la app manda el correo normal de Firebase (también en español).
+const MAX_VERIFICACION_POR_HORA = 3;
+
+exports.mandarVerificacion = onCall({ secrets: [correoGmail, claveGmail], enforceAppCheck: EXIGIR_APP_CHECK }, async (req) => {
+  anotarPase('mandarVerificacion', req);
+  const uid = req.auth && req.auth.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Inicia sesión.');
+  const cuenta = await getAuth().getUser(uid);
+  if (cuenta.emailVerified) return { ok: true, verificado: true };
+  const email = String(cuenta.email || '').trim().toLowerCase();
+  if (!email) throw new HttpsError('failed-precondition', 'Tu cuenta no tiene correo.');
+
+  const db = getFirestore();
+  const refCuenta = db.collection('limitesCorreo').doc(`verificar-${uid}`);
+  const refDia = db.collection('limitesCorreo').doc(`dia-${new Date().toISOString().slice(0, 10)}`);
+  const permiso = await db.runTransaction(async (tx) => {
+    const [porCuenta, porDia] = await tx.getAll(refCuenta, refDia);
+    const ahora = Date.now();
+    const recientes = (porCuenta.get('envios') || []).filter((t) => ahora - t < 3600 * 1000);
+    if (recientes.length >= MAX_VERIFICACION_POR_HORA) return 'ya-se-mando';
+    if ((porDia.get('total') || 0) >= MAX_POR_DIA) return 'limite-del-dia';
+    tx.set(refCuenta, { envios: [...recientes, ahora] });
+    tx.set(refDia, { total: FieldValue.increment(1) }, { merge: true });
+    return 'ok';
+  });
+  if (permiso === 'ya-se-mando') return { ok: true, espera: true };
+  if (permiso === 'limite-del-dia') throw new HttpsError('resource-exhausted', 'Muchos correos hoy.');
+
+  let enlace;
+  try {
+    enlace = new URL(await getAuth().generateEmailVerificationLink(email));
+  } catch (e) {
+    console.error('No se pudo crear el enlace para confirmar', e);
+    throw new HttpsError('internal', 'No se pudo crear el enlace.');
+  }
+  enlace.searchParams.set('lang', 'es');
+
+  let nombre = '';
+  try {
+    const perfil = await db.collection('users').doc(uid).get();
+    nombre = String(perfil.get('name') || '').trim().split(/\s+/)[0].slice(0, 40);
+  } catch (_) { /* sin nombre */ }
+
+  const { subject, html, text } = correoVerificacion({ nombre, enlace: enlace.toString() });
+  const prueba = process.env.FUNCTIONS_EMULATOR === 'true';
+  const remitente = (correoGmail.value() || '').trim() || 'panaderoso@example.com';
+  const transporte = prueba
+    ? nodemailer.createTransport({ jsonTransport: true })
+    : nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: remitente, pass: (claveGmail.value() || '').replace(/\s/g, '') },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
+    });
+  try {
+    const info = await transporte.sendMail({
+      from: { name: 'Panaderoso', address: remitente },
+      to: email,
+      subject,
+      html,
+      text,
+      attachments: [{ filename: 'oso.png', path: path.join(__dirname, 'imagenes', 'oso.png'), cid: 'oso' }],
+    });
+    if (prueba) console.log('CORREO_DE_PRUEBA', info.message);
+  } catch (e) {
+    console.error('No se pudo mandar el correo para confirmar', e);
+    throw new HttpsError('unavailable', 'No se pudo mandar el correo.');
+  }
   return { ok: true };
 });

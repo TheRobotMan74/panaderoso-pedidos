@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../logic/chat.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
+import '../owner/block_customer.dart' show BlockedBadge;
 import '../theme.dart';
 import '../widgets.dart';
 import 'chat_page.dart';
@@ -157,7 +158,15 @@ class ChatInboxTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(name,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                    ),
+                    if (thread.blocked) ...[const SizedBox(width: 6), const BlockedBadge()],
+                  ],
+                ),
                 const SizedBox(height: 2),
                 Text(
                   chatPreview(thread, forOwner: true),

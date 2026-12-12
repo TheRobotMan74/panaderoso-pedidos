@@ -23,6 +23,12 @@ class CustomerSummary {
   /// Fechas en las que tiene un pedido pendiente de entregar.
   final Set<String> pendingDates;
 
+  /// Lo bloqueaste: ya no puede pedir ni escribirte.
+  final bool blocked;
+
+  /// Cuenta nueva que todavía no confirma su correo.
+  final bool emailPending;
+
   const CustomerSummary({
     required this.uid,
     required this.name,
@@ -33,6 +39,8 @@ class CustomerSummary {
     this.pieces = 0,
     this.lastDate,
     this.pendingDates = const {},
+    this.blocked = false,
+    this.emailPending = false,
   });
 
   /// Su próximo pedido pendiente desde [today], o null.
@@ -68,7 +76,8 @@ List<CustomerSummary> summarizeCustomers(List<AppUser> users, List<BakeryOrder> 
     if (o.customerId.isEmpty || o.status == OrderStatus.cancelado) continue;
     byUid.putIfAbsent(o.customerId, () => []).add(o);
   }
-  CustomerSummary build(String uid, String name, String phone, List<SavedAddress> addresses, PushState push) {
+  CustomerSummary build(String uid, String name, String phone, List<SavedAddress> addresses, PushState push,
+      {bool blocked = false, bool emailPending = false}) {
     final mine = byUid[uid] ?? const <BakeryOrder>[];
     String? last;
     for (final o in mine) {
@@ -87,6 +96,8 @@ List<CustomerSummary> summarizeCustomers(List<AppUser> users, List<BakeryOrder> 
         for (final o in mine)
           if (o.isPending) o.deliveryDate
       },
+      blocked: blocked,
+      emailPending: emailPending,
     );
   }
 
@@ -94,7 +105,8 @@ List<CustomerSummary> summarizeCustomers(List<AppUser> users, List<BakeryOrder> 
   final list = <CustomerSummary>[];
   for (final u in users) {
     if (u.role != Role.cliente || !seen.add(u.uid)) continue;
-    list.add(build(u.uid, u.name, u.phone, u.addresses, pushStateOf(u.pushOk)));
+    list.add(build(u.uid, u.name, u.phone, u.addresses, pushStateOf(u.pushOk),
+        blocked: u.blocked, emailPending: u.emailPending));
   }
   for (final e in byUid.entries) {
     if (seen.contains(e.key)) continue;
