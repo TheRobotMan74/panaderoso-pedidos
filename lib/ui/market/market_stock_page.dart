@@ -12,6 +12,7 @@ import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'market_prices_page.dart';
 
 /// "¿Qué llevas hoy?": cuántas piezas de cada pan (y de cada sabor) llevas al
 /// mercadito, y a qué precio. Sirve para abrirlo y para cambiarlo ya abierto
@@ -33,6 +34,9 @@ class MarketStockPage extends StatefulWidget {
 class _Row {
   final String id;
   final String name;
+
+  /// Con el que sale si no lo cambias: el precio fijo del mercadito, o el de
+  /// domicilio si este pan no tiene.
   final double price;
   final String? imageUrl;
   final List<String> flavors;
@@ -42,7 +46,14 @@ class _Row {
 
   /// Es de la lista "Solo en el mercadito" (config/mercadito), no del catálogo.
   final bool extra;
-  const _Row(this.id, this.name, this.price, this.imageUrl, this.flavors, {this.note, this.extra = false});
+
+  /// Precio a domicilio (del catálogo). Null si no está en el catálogo.
+  final double? appPrice;
+
+  /// Tiene precio fijo del mercadito.
+  final bool fixed;
+  const _Row(this.id, this.name, this.price, this.imageUrl, this.flavors,
+      {this.note, this.extra = false, this.appPrice, this.fixed = false});
 }
 
 class _MarketStockPageState extends State<MarketStockPage> {
@@ -52,10 +63,14 @@ class _MarketStockPageState extends State<MarketStockPage> {
   late final _place = TextEditingController(text: widget.editing?.place ?? '');
   List<Product>? _products;
   List<MarketExtra>? _extras;
+
+  /// Precios fijos del mercadito (id del pan → precio).
+  Map<String, double>? _fixed;
   List<_Row>? _rows;
   Market? _last;
   StreamSubscription<List<Product>>? _sub;
   StreamSubscription<List<MarketExtra>>? _extrasSub;
+  StreamSubscription<Map<String, double>>? _pricesSub;
 
   bool get _editing => widget.editing != null;
 
@@ -77,6 +92,21 @@ class _MarketStockPageState extends State<MarketStockPage> {
       _rebuild();
     }, onError: (_) {
       _extras ??= defaultMarketExtras;
+      _rebuild();
+    });
+    _pricesSub = Repo.instance.marketPrices().listen((fixed) {
+      final before = _fixed;
+      _fixed = fixed;
+      // Si cambias un precio fijo con esta pantalla abierta, ese pan lo toma ya.
+      // (La primera vez no: al cambiar un mercadito abierto se quedan sus precios.)
+      if (before != null) {
+        for (final MapEntry(:key, :value) in fixed.entries) {
+          if (before[key] != value) _price[key] = value;
+        }
+      }
+      _rebuild();
+    }, onError: (_) {
+      _fixed ??= const {};
       _rebuild();
     });
     if (!_editing) {
@@ -102,12 +132,12 @@ class _MarketStockPageState extends State<MarketStockPage> {
 
   /// Los renglones salen cuando ya llegaron el catálogo y la lista del mercadito.
   void _rebuild() {
-    final products = _products, extras = _extras;
-    if (!mounted || products == null || extras == null) return;
-    setState(() => _rows = _buildRows(products, extras));
+    final products = _products, extras = _extras, fixed = _fixed;
+    if (!mounted || products == null || extras == null || fixed == null) return;
+    setState(() => _rows = _buildRows(products, extras, fixed));
   }
 
-  List<_Row> _buildRows(List<Product> products, List<MarketExtra> extras) {
+  List<_Row> _buildRows(List<Product> products, List<MarketExtra> extras, Map<String, double> fixed) {
     final sorted = [...products]..sort((a, b) {
         if (a.available != b.available) return a.available ? -1 : 1;
         return a.sortOrder.compareTo(b.sortOrder);
@@ -118,15 +148,18 @@ class _MarketStockPageState extends State<MarketStockPage> {
       seen.add(p.id);
       // Sabores del pan, más los que ya iban en el mercadito (aunque ya no estén).
       final extra = _flavorQty[p.id]?.keys.where((f) => matchFlavor(p.flavors, f) == null) ?? const [];
-      rows.add(_Row(p.id, p.name, p.price, p.imageUrl, [...p.flavors, ...extra],
-          note: p.available ? null : 'No está en el menú de pedidos'));
+      rows.add(_Row(p.id, p.name, marketStartPrice(p, fixed), p.imageUrl, [...p.flavors, ...extra],
+          note: p.available ? null : 'No está en el menú de pedidos',
+          appPrice: p.price,
+          fixed: fixed.containsKey(p.id)));
     }
     // Panes que iban en el mercadito pero ya no están en el catálogo.
     final extraIds = {for (final x in extras) x.id};
     for (final it in widget.editing?.items ?? const <MarketItem>[]) {
       if (seen.contains(it.productId) || extraIds.contains(it.productId)) continue;
-      rows.add(_Row(it.productId, it.name, it.price, it.imageUrl, it.flavors?.keys.toList() ?? const [],
-          note: 'No está en el menú de pedidos'));
+      rows.add(_Row(it.productId, it.name, fixed[it.productId] ?? it.price, it.imageUrl,
+          it.flavors?.keys.toList() ?? const [],
+          note: 'No está en el menú de pedidos', fixed: fixed.containsKey(it.productId)));
     }
     // Al final, lo que solo se vende en el mercadito (el café).
     for (final x in extras) {
@@ -139,6 +172,7 @@ class _MarketStockPageState extends State<MarketStockPage> {
   void dispose() {
     _sub?.cancel();
     _extrasSub?.cancel();
+    _pricesSub?.cancel();
     _place.dispose();
     super.dispose();
   }
@@ -193,10 +227,16 @@ class _MarketStockPageState extends State<MarketStockPage> {
       _flavorQty.clear();
       for (final it in last.items) {
         _load(it);
+        // Las mismas piezas; el precio fijo gana sobre el de la vez pasada.
+        _price[it.productId] = sameAsLastPrice(it, _fixed ?? const {}, _extras ?? const []);
       }
     });
     HapticFeedback.selectionClick();
   }
+
+  void _openPrices() => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => MarketPricesPage(marketOpen: _editing),
+      ));
 
   void _save() {
     final items = _items();
@@ -216,36 +256,69 @@ class _MarketStockPageState extends State<MarketStockPage> {
   Future<void> _editPrice(_Row r) async {
     if (r.extra) return _editExtra(r);
     final c = TextEditingController(text: (_price[r.id] ?? r.price).toStringAsFixed(0));
+    var always = false;
     final v = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Precio de ${r.name}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Solo para este mercadito. En la app sigue a ${money(r.price)}.',
-                style: Theme.of(ctx).textTheme.bodySmall),
-            const SizedBox(height: 12),
-            TextField(
-              controller: c,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(prefixText: r'$ '),
-              onSubmitted: (s) => Navigator.pop(ctx, double.tryParse(s)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInner) {
+          final small = Theme.of(ctx).textTheme.bodySmall;
+          return AlertDialog(
+            title: Text('Precio de ${r.name}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (r.appPrice != null || r.fixed) ...[
+                  Text(
+                    [
+                      if (r.appPrice != null) 'A domicilio sigue a ${money(r.appPrice!)}.',
+                      if (r.fixed) 'Precio fijo del mercadito: ${money(r.price)}.',
+                    ].join(' '),
+                    style: small,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: c,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(prefixText: r'$ '),
+                  onSubmitted: (s) => Navigator.pop(ctx, _parsePrice(s)),
+                ),
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  value: always,
+                  onChanged: (x) => setInner(() => always = x ?? false),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('Dejarlo fijo para el mercadito'),
+                  subtitle: Text(always
+                      ? 'Los siguientes mercaditos salen con este precio.'
+                      : 'Si no, es solo para este mercadito.'),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, double.tryParse(c.text)), child: const Text('Listo')),
-        ],
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, _parsePrice(c.text)), child: const Text('Listo')),
+            ],
+          );
+        },
       ),
     );
     if (v == null || v < 0 || !mounted) return;
     setState(() => _price[r.id] = v);
+    if (always) {
+      // Sin await: con mala señal se guarda en el celular y se sube después.
+      unawaited(Repo.instance.setMarketPrice(r.id, v).catchError((Object e) => debugPrint('Mercadito: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Listo: ${r.name} queda a ${money(v)} en los siguientes mercaditos.'),
+      ));
+    }
   }
+
+  static double? _parsePrice(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
 
   /// Agregar (r == null), cambiar o quitar algo de "Solo en el mercadito". Se
   /// guarda para los siguientes mercaditos.
@@ -367,17 +440,24 @@ class _MarketStockPageState extends State<MarketStockPage> {
                       prefixIcon: Icon(Icons.shopping_bag_rounded),
                     ),
                   ),
-                  if (!_editing && _last != null && _last!.items.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: ActionChip(
-                        avatar: const Icon(Icons.history_rounded, size: 18),
-                        label: Text('Igual que la vez pasada (${_last!.pieces} piezas)'),
-                        onPressed: _copyLast,
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (!_editing && _last != null && _last!.items.isNotEmpty)
+                        ActionChip(
+                          avatar: const Icon(Icons.history_rounded, size: 18),
+                          label: Text('Igual que la vez pasada (${_last!.pieces} piezas)'),
+                          onPressed: _copyLast,
+                        ),
+                      ActionChip(
+                        avatar: const Icon(Icons.sell_rounded, size: 18),
+                        label: const Text('Precios fijos del mercadito'),
+                        onPressed: _openPrices,
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                   const SizedBox(height: 6),
                   for (final (i, r) in [...bread, ...extras].indexed) ...[
                     if (i == bread.length) const _ExtrasHeader(),
@@ -386,6 +466,7 @@ class _MarketStockPageState extends State<MarketStockPage> {
                       child: _StockCard(
                         row: r,
                         price: _price[r.id] ?? r.price,
+                        fixedPrice: !r.extra && r.fixed && (_price[r.id] ?? r.price) == r.price,
                         valueOf: (f) => _of(r.id, f),
                         minOf: (f) => _min(r.id, f),
                         onChanged: (f, v) => _set(r.id, f, v),
@@ -464,6 +545,9 @@ class _ExtrasHeader extends StatelessWidget {
 class _StockCard extends StatelessWidget {
   final _Row row;
   final double price;
+
+  /// El precio es el fijo del mercadito (sale un letrerito "fijo").
+  final bool fixedPrice;
   final int Function(String flavor) valueOf;
   final int Function(String flavor) minOf;
   final void Function(String flavor, int value) onChanged;
@@ -471,6 +555,7 @@ class _StockCard extends StatelessWidget {
   const _StockCard({
     required this.row,
     required this.price,
+    this.fixedPrice = false,
     required this.valueOf,
     required this.minOf,
     required this.onChanged,
@@ -509,6 +594,10 @@ class _StockCard extends StatelessWidget {
                                 style: theme.textTheme.titleMedium!.copyWith(color: Pan.caramelo)),
                             const SizedBox(width: 4),
                             const Icon(Icons.edit_note_rounded, size: 15, color: Pan.canela),
+                            if (fixedPrice) ...[
+                              const SizedBox(width: 6),
+                              const FixedPriceTag(),
+                            ],
                           ],
                         ),
                       ),

@@ -11,7 +11,7 @@ import '../logic/account.dart' show VerifySend;
 import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
-import '../logic/market.dart' show marketExtrasFrom;
+import '../logic/market.dart' show marketExtrasFrom, marketPricesFrom;
 import '../models.dart';
 import 'updates.dart';
 
@@ -19,7 +19,7 @@ import 'updates.dart';
 /// users, products, deliveryDays, dayStock, orders, config/app, tracking/current,
 /// reviews (una por pedido), suggestions (ideas de pan nuevo), dayRequests
 /// (días y horas que sugieren los clientes), markets y marketSales (mercadito;
-/// lo que solo se vende ahí, como el café, en config/mercadito),
+/// lo que solo se vende ahí, como el café, y los precios fijos, en config/mercadito),
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
 /// saldos (saldo a favor de cada cliente; solo lo escribe el servidor),
 /// config/costos (lo que cuesta hacer cada pan, para la ganancia real; solo el dueño).
@@ -911,6 +911,17 @@ class Repo {
   /// Guarda esa lista. Sin await, igual que lo demás del mercadito.
   Future<void> saveMarketExtras(List<MarketExtra> list) =>
       _marketConfig.set({'extras': [for (final x in list) x.toMap()]}, SetOptions(merge: true));
+
+  /// Precios fijos del mercadito (id del pan → precio), aparte de los de
+  /// domicilio. Ver marketPricesFrom en logic/market.dart.
+  Stream<Map<String, double>> marketPrices() =>
+      _marketConfig.snapshots().map((s) => marketPricesFrom(s.data()));
+
+  /// Pone (o quita, con null) el precio fijo de un pan en el mercadito. Sin
+  /// await, igual que lo demás del mercadito.
+  Future<void> setMarketPrice(String productId, double? price) => _marketConfig.set({
+        'precios': {productId: price ?? FieldValue.delete()},
+      }, SetOptions(merge: true));
 
   /// Abre un mercadito con lo que llevas. Regresa su id (ya se puede usar
   /// aunque todavía no se suba).

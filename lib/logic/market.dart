@@ -24,6 +24,31 @@ List<MarketExtra> marketExtrasFrom(Map<String, dynamic>? data) {
   return [for (final x in raw) ?MarketExtra.fromMap(x)];
 }
 
+/// Precios fijos del mercadito (config/mercadito, campo "precios"): id del pan
+/// → precio. Van aparte de los precios a domicilio del catálogo: el dueño los
+/// pone una vez y cada mercadito que abre sale con ellos. Un pan sin precio
+/// fijo sale con el de domicilio.
+Map<String, double> marketPricesFrom(Map<String, dynamic>? data) {
+  final raw = data?['precios'];
+  if (raw is! Map) return const {};
+  return {
+    for (final MapEntry(:key, :value) in raw.entries)
+      if (key is String && key.isNotEmpty && value is num && value >= 0) key: value.toDouble(),
+  };
+}
+
+/// Con qué precio sale un pan al abrir un mercadito: el fijo, o el de domicilio.
+double marketStartPrice(Product p, Map<String, double> fixed) => fixed[p.id] ?? p.price;
+
+/// "Igual que la vez pasada" copia las piezas de [last]. El precio fijo gana
+/// sobre el de esa vez (que pudo ser solo para ese día): el del pan con precio
+/// fijo del mercadito, o el guardado de lo que solo se vende ahí (el café). Sin
+/// precio fijo, se queda el de la vez pasada.
+double sameAsLastPrice(MarketItem last, Map<String, double> fixed, List<MarketExtra> extras) =>
+    fixed[last.productId] ??
+    extras.where((x) => x.id == last.productId).firstOrNull?.price ??
+    last.price;
+
 /// Id para algo nuevo del mercadito (no choca con los ids del catálogo).
 String newMarketExtraId(DateTime now) => 'extra-${now.millisecondsSinceEpoch}';
 
