@@ -12,6 +12,7 @@ import '../stock_widgets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'market_pos_page.dart';
+import 'market_prices_page.dart';
 import 'market_stock_page.dart';
 
 /// Panel del dueño → Mercadito: abrirlo con lo que llevas, ver en vivo lo que
@@ -178,6 +179,8 @@ class _LiveViewState extends State<_LiveView> {
                 ],
               ),
             ),
+          const SectionTitle('Precios del mercadito'),
+          const MarketPricesCard(marketOpen: true),
           const SectionTitle('Tablet del puesto'),
           const CajaAccountsCard(),
         ];
@@ -371,8 +374,10 @@ class _ClosedViewState extends State<_ClosedView> {
               ),
             ),
           ),
+          const SectionTitle('Precios del mercadito'),
+          const FadeSlideIn(index: 1, child: MarketPricesCard()),
           const SectionTitle('Tablet del puesto'),
-          const FadeSlideIn(index: 1, child: CajaAccountsCard()),
+          const FadeSlideIn(index: 2, child: CajaAccountsCard()),
           StreamBuilder<List<Market>>(
             stream: _recent,
             builder: (context, snap) {
