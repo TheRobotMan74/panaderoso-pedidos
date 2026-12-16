@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../logic/credit.dart';
 import '../../logic/customers.dart';
+import '../../logic/pickup_points.dart' show pickupNameByDate;
 import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
@@ -147,10 +148,8 @@ class _CustomersPageState extends State<CustomersPage> {
               );
             }
             // Días especiales: el chip dice el lugar ("📍 FIME · vie 28").
-            final pickupByDate = {
-              for (final o in oSnap.data!)
-                if (o.isPickup) o.deliveryDate: o.pickupName!,
-            };
+            // (Un día a domicilio donde algunos eligieron "Entrega en Acuity" no cuenta.)
+            final pickupByDate = pickupNameByDate(oSnap.data!);
             // Saldo a favor de cada quien (vacío si todavía no carga).
             final credits = {
               for (final e in (cSnap.data ?? const <String, CustomerCredit>{}).entries)

@@ -117,10 +117,16 @@ exports.avisoSalidaReparto = onDocumentWritten('tracking/current', async (event)
     .where('status', 'in', PENDIENTES)
     .get();
   const clientes = [...new Set(pedidos.docs.map((d) => d.get('customerId')).filter(Boolean))];
-  const cuerpo = punto
-    ? `Vamos en camino a ${punto.name} con tu pan. Toca para ver en el mapa por dónde vamos.`
-    : 'Tu pan va en camino. Toca para ver en el mapa por dónde va.';
-  await Promise.all(clientes.map((uid) => avisarCliente(uid, '¡Ya salimos a repartir! 🥐', cuerpo).catch((e) => logger.warn('aviso salida', uid, e))));
+  // Los que eligieron "Entrega especial en Acuity" en un día a domicilio: a dónde va lo suyo.
+  const lugarDe = {};
+  for (const p of pedidos.docs) if (p.get('puntoEntrega')) lugarDe[p.get('customerId')] = p.get('puntoEntrega');
+  const cuerpo = (uid) => {
+    const lugar = punto ? punto.name : lugarDe[uid];
+    return lugar
+      ? `Vamos en camino a ${lugar} con tu pan. Toca para ver en el mapa por dónde vamos.`
+      : 'Tu pan va en camino. Toca para ver en el mapa por dónde va.';
+  };
+  await Promise.all(clientes.map((uid) => avisarCliente(uid, '¡Ya salimos a repartir! 🥐', cuerpo(uid)).catch((e) => logger.warn('aviso salida', uid, e))));
   logger.info('aviso salida', { dia: t.date, clientes: clientes.length });
 });
 
@@ -140,11 +146,12 @@ exports.avisoRepartidorCerca = onDocumentUpdated('tracking/current', async (even
   for (const doc of pedidos.docs) {
     const o = doc.data();
     if (o.puntoEntrega) {
-      // Día especial: "ya casi llego" y, al estar en el lugar, "ya llegué".
+      // Día especial o entrega especial que eligió (Acuity): "ya casi llego" y,
+      // al estar en el lugar, "ya llegué".
       if (o.llegadaAvisada || typeof o.lat !== 'number' || typeof o.lng !== 'number') continue;
       const m = distanciaMetros(t.lat, t.lng, o.lat, o.lng);
       if (m <= LLEGADA_METROS) {
-        await avisarLlegada(t.date);
+        await avisarLlegada(t.date, o.puntoEntrega);
       } else if (m <= radio && !o.nearNotified) {
         await doc.ref.update({ nearNotified: true });
         await avisarCliente(o.customerId, `¡Ya casi llegamos a ${o.puntoEntrega}! 🥐`,
@@ -182,15 +189,37 @@ exports.avisoRepartidorCerca = onDocumentUpdated('tracking/current', async (even
 const LLEGADA_METROS = 150;
 
 function puntoDelDia(dia) {
-  const p = dia && dia.exists ? dia.get('punto') : null;
+  return puntoValido(dia && dia.exists ? dia.get('punto') : null);
+}
+
+function puntoValido(p) {
   if (!p || typeof p !== 'object') return null;
   const name = texto(p.name, 80);
   if (!name || typeof p.lat !== 'number' || typeof p.lng !== 'number') return null;
   return { name, lat: p.lat, lng: p.lng, notes: texto(p.notes, 300) };
 }
 
+// Entrega especial que el cliente elige cualquier día a domicilio (por ejemplo
+// "Entrega especial en Acuity"): uno de los lugares guardados del dueño
+// (config/puntos.lista) que tenga `clientes: true`. Null si no existe o ya está
+// apagado. Esos pedidos van igual que los de un día especial: con el lugar,
+// `puntoEntrega`, envío 0 y sin pan de bienvenida.
+async function puntoParaClientes(db, nombre) {
+  const buscado = sinAcentos(texto(nombre, 80));
+  if (!buscado) return null;
+  const lista = (await db.collection('config').doc('puntos').get()).get('lista');
+  for (const p of Array.isArray(lista) ? lista : []) {
+    if (!p || p.clientes !== true) continue;
+    const punto = puntoValido(p);
+    if (punto && sinAcentos(punto.name) === buscado) return punto;
+  }
+  return null;
+}
+
 // "Ya llegué a FIME": a cada cliente del día con pedido pendiente, una sola vez.
-async function avisarLlegada(date) {
+// Con [lugar] (llegó solo, por GPS) solo a los de ese lugar: un día a domicilio
+// puede traer pedidos de "Entrega especial en Acuity" y de otro lugar.
+async function avisarLlegada(date, lugar = null) {
   const db = getFirestore();
   const pedidos = await db.collection('orders')
     .where('deliveryDate', '==', date)
@@ -200,6 +229,7 @@ async function avisarLlegada(date) {
   for (const doc of pedidos.docs) {
     const o = doc.data();
     if (!o.puntoEntrega) continue;
+    if (lugar && sinAcentos(o.puntoEntrega) !== sinAcentos(lugar)) continue;
     // Marcar en transacción para no mandar dos veces el mismo aviso.
     const toca = await db.runTransaction(async (tx) => {
       const d = await tx.get(doc.ref);
@@ -209,7 +239,12 @@ async function avisarLlegada(date) {
     });
     if (toca) avisar.push(o);
   }
-  await db.collection('deliveryDays').doc(date).set({ llegue: true }, { merge: true });
+  // El botón "Ya llegué" del día especial se queda como hecho (solo si es su lugar).
+  const dia = await db.collection('deliveryDays').doc(date).get();
+  const delDia = puntoDelDia(dia);
+  if (dia.exists && (!lugar || (delDia && sinAcentos(delDia.name) === sinAcentos(lugar)))) {
+    await dia.ref.set({ llegue: true }, { merge: true });
+  }
   await Promise.all(avisar.map((o) => avisarCliente(o.customerId, `¡Ya llegamos a ${o.puntoEntrega}! 📍`,
     `Tu pan ya está en ${o.puntoEntrega}. Pasa a recogerlo.`).catch((e) => logger.warn('aviso llegada', o.customerId, e))));
   logger.info('aviso llegada', { dia: date, clientes: avisar.length });
@@ -731,6 +766,14 @@ async function crearPedido(uid, d, opts = {}) {
   const dayRef = db.collection('deliveryDays').doc(date);
   const stockRef = db.collection('dayStock').doc(date);
   const orderRef = db.collection('orders').doc();
+  // Eligió "Entrega especial en Acuity" en vez de su dirección: tiene que ser un
+  // lugar que el dueño deja elegir (si lo apagó mientras pedía, no se hace).
+  const elegido = texto(d.puntoElegido, 80);
+  const puntoElegido = elegido ? await puntoParaClientes(db, elegido) : null;
+  if (elegido && !puntoElegido) {
+    throw new HttpsError('failed-precondition',
+      `Ya no tenemos entrega especial en ${elegido}. Elige otra opción en "Entregar en".`);
+  }
   // El envío lo calcula el servidor (lo que mande el celular no cuenta).
   const config = (await db.collection('config').doc('app').get()).data() || {};
   const lat = numeroONull(d.lat);
@@ -793,7 +836,8 @@ async function crearPedido(uid, d, opts = {}) {
     const slots = day.get('slots') || [];
     if (!slots.includes(d.slot)) throw new HttpsError('failed-precondition', 'Ese horario ya no está disponible.');
     // Día especial: se entrega en el lugar, no en la dirección que mande el celular.
-    const punto = puntoDelDia(day);
+    // Si no, el lugar de entrega especial que eligió el cliente (o su dirección).
+    const punto = puntoDelDia(day) || puntoElegido;
 
     const prods = await tx.getAll(...ids.map((id) => db.collection('products').doc(id)));
     const stock = await tx.get(stockRef);
@@ -1539,12 +1583,15 @@ const enFranja = (slot, franja) => { const m = minutoDe(slot); return m >= franj
 // Qué reparto de esa fecha le toca: solo de su mismo lugar (a domicilio o el punto
 // que pidió); el que tenga horario en su franja y, si ninguno, el primero.
 // Igual que dayForRequest en Dart, pero sin cambiarle el lugar.
-function repartoParaSugerencia(sug, repartos) {
+// Con [sePuedeElegir] (pidió en un lugar que el cliente elige cualquier día, como
+// Acuity) y sin reparto especial ahí, le toca el de a domicilio con entrega especial.
+function repartoParaSugerencia(sug, repartos, sePuedeElegir = false) {
   const lugar = sinAcentos(texto(sug.place, 80));
-  const mismos = repartos.filter((r) => {
+  let mismos = repartos.filter((r) => {
     const punto = puntoDelDia(r);
     return lugar ? !!punto && sinAcentos(punto.name) === lugar : !punto;
   });
+  if (!mismos.length && lugar && sePuedeElegir) mismos = repartos.filter((r) => !puntoDelDia(r));
   const franja = FRANJAS[sug.band];
   return mismos.find((r) => franja && (r.get('slots') || []).some((s) => enFranja(s, franja)))
     || mismos[0] || null;
@@ -1638,6 +1685,8 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
   }
 
   const res = { hechos: [], fallos: [], avisados: [], yaTenian: [], sinAvisos: 0 };
+  // Lugar pedido → el lugar guardado que los clientes pueden elegir (o null).
+  const puntosCliente = new Map();
   for (const doc of esperando) {
     const s = doc.data();
     const uid = s.customerId;
@@ -1657,7 +1706,11 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
     let r = null;
     // A una cuenta que bloqueaste no se le hace el pedido ni se le avisa nada.
     let bloqueado = false;
-    const reparto = repartoParaSugerencia(s, repartos);
+    // Pidió en un lugar (Acuity): ¿el cliente lo puede elegir cualquier día?
+    const lugar = texto(s.place, 80);
+    if (lugar && !puntosCliente.has(lugar)) puntosCliente.set(lugar, await puntoParaClientes(db, lugar));
+    const puntoCliente = lugar ? puntosCliente.get(lugar) : null;
+    const reparto = repartoParaSugerencia(s, repartos, !!puntoCliente);
     if (!reparto) {
       const otro = puntoDelDia(repartos[0]);
       motivo = otro ? `Ese día la entrega es en ${otro.name}, no ${s.place ? `en ${s.place}` : 'a domicilio'}.`
@@ -1677,6 +1730,8 @@ exports.responderDiaPedido = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async
           lat: p.lat,
           lng: p.lng,
           notes: s.note,
+          // Día a domicilio y pidió en Acuity: entrega especial ahí.
+          ...(puntoCliente && !puntoDelDia(reparto) ? { puntoElegido: puntoCliente.name } : {}),
         }, { sugerencia: { ref: doc.ref, fecha } });
       } catch (e) {
         if (!(e instanceof HttpsError)) logger.error('pedido de día pedido', uid, e);

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../logic/pickup_points.dart' show pickupNameByDate;
 import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
@@ -175,7 +176,7 @@ class _SendMessagePageState extends State<SendMessagePage> {
           if (!snap.hasData) return const SkeletonList();
           final orders = snap.data!;
           final dates = {for (final o in orders) if (o.isPending) o.deliveryDate}.toList()..sort();
-          _places = {for (final o in orders) if (o.isPickup) o.deliveryDate: o.pickupName!};
+          _places = pickupNameByDate(orders);
           if (dates.isEmpty) {
             return const EmptyState(
               title: 'No hay pedidos pendientes',

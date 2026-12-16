@@ -15,6 +15,7 @@ import '../update_watcher.dart';
 import '../widgets.dart';
 import 'costs_page.dart' show openCosts;
 import 'flavors_editor.dart';
+import 'pickup_points_settings.dart';
 
 /// Datos para transferencias y reglas de envío.
 class SettingsPage extends StatelessWidget {
@@ -567,6 +568,9 @@ class _SettingsFormState extends State<_SettingsForm> {
             ),
           ],
         ),
+        const Divider(height: 40),
+        const SectionTitle('Entrega especial', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
+        const PickupPointsSettings(),
         const Divider(height: 40),
         const SectionTitle('Sabores', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
         const FlavorsSettings(),

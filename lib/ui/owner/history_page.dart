@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../logic/archive.dart';
 import '../../logic/flavors.dart';
 import '../../logic/market.dart';
+import '../../logic/pickup_points.dart' show sharedPickupName;
 import '../../logic/schedule.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
@@ -369,7 +370,7 @@ class _DayCard extends StatelessWidget {
           title: Text(
             several
                 ? '${capitalize(dayLabel(date))} · ${clockLabel(slotMinute(sorted.first.slot))} · '
-                    '${sorted.first.pickupName ?? 'a domicilio'}'
+                    '${sharedPickupName(sorted) ?? 'a domicilio'}'
                 : capitalize(dayLabel(date)),
             style: theme.textTheme.titleSmall,
           ),

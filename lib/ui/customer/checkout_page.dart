@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../logic/cart.dart';
 import '../../logic/credit.dart';
 import '../../logic/geo.dart' show distanceLabel;
+import '../../logic/pickup_points.dart';
 import '../../logic/promos.dart';
 import '../../logic/schedule.dart';
 import '../../logic/shipping.dart';
@@ -32,13 +33,22 @@ import 'my_orders_page.dart' show whatsAppUrl;
 
 /// Confirmar pedido: día, horario, forma de pago y captura de transferencia.
 /// [initialDate] y [initialSlot] llegan ya puestos cuando viene de "¡Abrimos el
-/// día que pediste!" (el cliente los puede cambiar).
+/// día que pediste!" (el cliente los puede cambiar); [initialPlace] también, si
+/// lo pidió con entrega especial (por ejemplo en Acuity).
 class CheckoutPage extends StatefulWidget {
   final AppUser user;
   final Cart cart;
   final String? initialDate;
   final String? initialSlot;
-  const CheckoutPage({super.key, required this.user, required this.cart, this.initialDate, this.initialSlot});
+  final String? initialPlace;
+  const CheckoutPage({
+    super.key,
+    required this.user,
+    required this.cart,
+    this.initialDate,
+    this.initialSlot,
+    this.initialPlace,
+  });
 
   @override
   State<CheckoutPage> createState() => _CheckoutPageState();
@@ -80,6 +90,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
   /// A dónde se entrega (de sus direcciones guardadas; empieza en la principal).
   late SavedAddress? _dest = widget.user.addresses.firstOrNull;
 
+  /// Eligió "Entrega especial en …" (un lugar que el dueño deja elegir cualquier
+  /// día, como Acuity) en vez de su dirección. Null = a domicilio. En un día
+  /// especial no cuenta: ahí todos van al lugar de ese día.
+  late String? _pointName = widget.initialPlace;
+
+  /// Los lugares guardados del dueño (config/puntos); solo se ofrecen los que él prendió.
+  late final _savedPoints = Repo.instance.pickupPoints();
+
   late final _creditStream = Repo.instance.credit(widget.user.uid);
 
   @override
@@ -110,7 +128,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
   }
 
-  Future<void> _place(DeliveryDay day) async {
+  Future<void> _place(DeliveryDay day, PickupPoint? chosen) async {
     setState(() => _busy = true);
     try {
       String? proofPath;
@@ -122,7 +140,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
       final u = widget.user;
       final dest = _dest;
       // Día especial: todos se entregan en el mismo lugar (el servidor también lo pone).
-      final point = day.pickup;
+      // Si no, el lugar de entrega especial que eligió (Acuity…), o su dirección.
+      final point = day.pickup ?? chosen;
       BakeryOrder order(int fee) => BakeryOrder(
         id: '',
         customerId: u.uid,
@@ -144,7 +163,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
       );
       int gifts;
       try {
-        gifts = await Repo.instance.createOrder(order(_fee), creditShown: _balance == null ? null : _creditFor(_fee));
+        gifts = await Repo.instance.createOrder(
+          order(_fee),
+          creditShown: _balance == null ? null : _creditFor(_fee),
+          chosenPoint: day.pickup == null ? chosen?.name : null,
+        );
       } on ShippingChanged catch (e) {
         // Por ejemplo, el dueño cambió el precio por km mientras pedía. Se le enseña
         // el envío nuevo y él decide: nunca se cobra algo que no vio.
@@ -154,7 +177,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
           if (mounted) setState(() => _busy = false);
           return;
         }
-        gifts = await Repo.instance.createOrder(order(e.fee), creditShown: _balance == null ? null : _creditFor(e.fee));
+        gifts = await Repo.instance.createOrder(
+          order(e.fee),
+          creditShown: _balance == null ? null : _creditFor(e.fee),
+          chosenPoint: day.pickup == null ? chosen?.name : null,
+        );
       }
       if (!mounted) {
         widget.cart.clear();
@@ -270,7 +297,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 stream: Repo.instance.myOrdersAll(widget.user.uid),
                 builder: (context, ordersSnap) => StreamBuilder<CustomerCredit>(
                   stream: _creditStream,
-                  builder: (context, creditSnap) {
+                  builder: (context, creditSnap) => StreamBuilder<List<PickupPoint>>(
+                  stream: _savedPoints,
+                  builder: (context, pointsSnap) {
                 if (!daysSnap.hasData || !cfgSnap.hasData) {
                   return const SkeletonList(count: 3);
                 }
@@ -285,8 +314,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   products: prodSnap.data ?? const [],
                   stocks: stockSnap.data ?? const {},
                   myOrders: ordersSnap.data,
+                  points: customerPickupPoints(pointsSnap.data ?? const []),
                 );
               },
+                ),
                 ),
               ),
             ),
@@ -303,6 +334,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     required List<Product> products,
     required Map<String, DayStock> stocks,
     List<BakeryOrder>? myOrders,
+    List<PickupPoint> points = const [],
   }) {
     final theme = Theme.of(context);
     final cart = widget.cart;
@@ -312,9 +344,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final d = Motion.of(context, Motion.medio);
     final u = widget.user;
     final dest = _dest;
-    final pickup = day?.pickup;
     // Todos los días abiertos son de punto fijo: todavía no se ve su dirección.
     final onlyPickupDays = day == null && days.isNotEmpty && days.every((d) => d.isPickup);
+    // En un día a domicilio puede elegir, en vez de su dirección, un lugar de
+    // entrega especial (Acuity…): sin envío, como un día especial.
+    final choosing = day?.pickup == null && !onlyPickupDays;
+    final chosen = choosing ? chosenPickupPoint(points, _pointName) : null;
+    final pickup = day?.pickup ?? chosen;
     // Km de camino a la dirección elegida (null en día especial o si falta el mapa).
     final tripKm = pickup != null || onlyPickupDays
         ? null
@@ -646,7 +682,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
         ),
 
         // ----- Dirección (o el lugar del día especial) -----
-        if (pickup != null) ...[
+        if (day?.pickup != null) ...[
+          // Día especial: todos al lugar de ese día (no hay nada que elegir).
           const SectionTitle('Entregar en'),
           PickupDayNotice(day: day!, showDate: false),
         ] else if (onlyPickupDays) ...[
@@ -665,6 +702,34 @@ class _CheckoutPageState extends State<CheckoutPage> {
           ),
         ] else ...[
           const SectionTitle('Entregar en'),
+          // A domicilio (su casa u otra de sus direcciones) o la entrega especial
+          // en un lugar que el dueño deja elegir cualquier día (Acuity…).
+          if (points.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _Pill(
+                    icon: Icons.home_rounded,
+                    label: 'A domicilio',
+                    selected: chosen == null,
+                    onTap: () => setState(() => _pointName = null),
+                  ),
+                  for (final p in points)
+                    _Pill(
+                      icon: Icons.location_on_rounded,
+                      label: 'Entrega especial en ${p.name}',
+                      selected: chosen != null && chosen.sameAs(p),
+                      onTap: () => setState(() => _pointName = p.name),
+                    ),
+                ],
+              ),
+            ),
+          if (chosen != null)
+            ChosenPickupNotice(point: chosen)
+          else ...[
           if (dest != null)
             PanCard(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
@@ -682,6 +747,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
               child: DeliveryLimitNotice(
                 limit: limit,
                 pickupDays: days.any((d) => d.isPickup),
+                points: points,
+                onPickPoint: (p) => setState(() => _pointName = p.name),
                 onAddMore: () => Navigator.pop(context),
                 onChangeAddress: u.addresses.length > 1 ? _chooseAddress : null,
                 onWhatsApp: () => _whatsAppFar(cfg, limit),
@@ -698,6 +765,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 style: theme.textTheme.bodySmall?.copyWith(color: Pan.caramelo, fontWeight: FontWeight.w700),
               ),
             ),
+          ],
         ],
 
         // ----- Pago -----
@@ -774,7 +842,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                             ? 'Hacer pedido · lo paga tu saldo'
                             : 'Hacer pedido · ${money(toPay)}',
                     busy: _busy,
-                    onPressed: canPlace ? () => _place(day) : null,
+                    onPressed: canPlace ? () => _place(day, chosen) : null,
                   ),
           ),
         ),

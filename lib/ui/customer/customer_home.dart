@@ -97,6 +97,9 @@ class _CustomerHomeState extends State<CustomerHome> {
   String? _askedDate;
   String? _askedSlot;
 
+  /// Y si lo pidió con entrega especial (por ejemplo en Acuity) en un día a domicilio.
+  String? _askedPlace;
+
   void _openCheckout() async {
     final placed = await Navigator.push<bool>(
       context,
@@ -106,6 +109,7 @@ class _CustomerHomeState extends State<CustomerHome> {
           cart: _cart,
           initialDate: _askedDate,
           initialSlot: _askedSlot,
+          initialPlace: _askedPlace,
         ),
       ),
     );
@@ -114,6 +118,7 @@ class _CustomerHomeState extends State<CustomerHome> {
         _tab = 1;
         _askedDate = null;
         _askedSlot = null;
+        _askedPlace = null;
       });
     }
   }
@@ -124,6 +129,9 @@ class _CustomerHomeState extends State<CustomerHome> {
   Future<void> _orderAsked(DayRequest r, DeliveryDay day, List<Product> products) async {
     _askedDate = day.date;
     _askedSlot = slotForRequest(r, day);
+    // Pidió en un lugar (Acuity) y ese día es a domicilio: queda puesta la entrega
+    // especial ahí (si el dueño deja elegir ese lugar; si no, va a su dirección).
+    _askedPlace = day.pickup == null && r.place.isNotEmpty ? r.place : null;
     // Si dejó todo listo (y no se pudo hacer solo), va el mismo pan con sus sabores.
     if (r.order != null && _cart.fillFrom(r.order!.items, products) > 0) {
       _openCheckout();
