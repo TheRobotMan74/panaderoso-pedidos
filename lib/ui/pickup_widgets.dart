@@ -18,6 +18,41 @@ class PickupDayNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = day.pickup!;
+    return _PickupCard(
+      margin: margin,
+      title: showDate ? '${capitalize(dayLabel(day.date))}: entrega en ${p.name}' : 'Entrega en ${p.name}',
+      body: 'Estos horarios son solo para entrega en ${p.name}, no a domicilio. '
+          'Te avisamos cuando vayamos en camino y cuando ya estemos ahí.',
+      notes: p.notes,
+    );
+  }
+}
+
+/// El cliente eligió "Entrega especial en Acuity" en un día a domicilio.
+class ChosenPickupNotice extends StatelessWidget {
+  final PickupPoint point;
+  final EdgeInsetsGeometry margin;
+  const ChosenPickupNotice({super.key, required this.point, this.margin = EdgeInsets.zero});
+
+  @override
+  Widget build(BuildContext context) => _PickupCard(
+        margin: margin,
+        title: 'Entrega especial en ${point.name}',
+        body: 'Te lo llevamos a ${point.name}, sin costo de envío. '
+            'Te avisamos cuando vayamos en camino y cuando ya estemos ahí.',
+        notes: point.notes,
+      );
+}
+
+class _PickupCard extends StatelessWidget {
+  final String title;
+  final String body;
+  final String notes;
+  final EdgeInsetsGeometry margin;
+  const _PickupCard({required this.title, required this.body, required this.notes, required this.margin});
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return PanCard(
       margin: margin,
@@ -32,21 +67,12 @@ class PickupDayNotice extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  showDate
-                      ? '${capitalize(dayLabel(day.date))}: entrega en ${p.name}'
-                      : 'Entrega en ${p.name}',
-                  style: theme.textTheme.titleSmall,
-                ),
+                Text(title, style: theme.textTheme.titleSmall),
                 const SizedBox(height: 2),
-                Text(
-                  'Estos horarios son solo para entrega en ${p.name}, no a domicilio. '
-                  'Te avisamos cuando vayamos en camino y cuando ya estemos ahí.',
-                  style: theme.textTheme.bodySmall,
-                ),
-                if (p.notes.isNotEmpty) ...[
+                Text(body, style: theme.textTheme.bodySmall),
+                if (notes.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(p.notes,
+                  Text(notes,
                       style:
                           theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700, color: Pan.cacao)),
                 ],

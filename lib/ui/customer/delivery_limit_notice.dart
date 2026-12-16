@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/shipping.dart';
+import '../../models.dart' show PickupPoint;
 import '../format.dart' show money;
 import '../theme.dart';
 import '../widgets.dart';
@@ -13,6 +14,11 @@ class DeliveryLimitNotice extends StatelessWidget {
 
   /// Hay días de punto fijo abiertos (ahí no importa la distancia).
   final bool pickupDays;
+
+  /// Lugares de entrega especial que puede elegir cualquier día (Acuity…): ahí
+  /// tampoco importa la distancia. Cada uno sale como botón si hay [onPickPoint].
+  final List<PickupPoint> points;
+  final ValueChanged<PickupPoint>? onPickPoint;
 
   /// Regresa al menú para agregar pan. Null = sin ese botón.
   final VoidCallback? onAddMore;
@@ -27,6 +33,8 @@ class DeliveryLimitNotice extends StatelessWidget {
     super.key,
     required this.limit,
     this.pickupDays = false,
+    this.points = const [],
+    this.onPickPoint,
     this.onAddMore,
     this.onWhatsApp,
     this.onChangeAddress,
@@ -53,7 +61,15 @@ class DeliveryLimitNotice extends StatelessWidget {
           'Queda a ≈ ${kmLabel(l.km)} y por ahora llevamos a domicilio hasta ${kmLabel(l.maxKm)}.',
         ),
     };
+    final names = points.map((p) => p.name).join(' o ');
     final buttons = [
+      if (onPickPoint != null)
+        for (final p in points)
+          FilledButton.tonalIcon(
+            onPressed: () => onPickPoint!(p),
+            icon: const Icon(Icons.location_on_rounded),
+            label: Text('Entrega en ${p.name}'),
+          ),
       if (l is TooFew && onAddMore != null)
         FilledButton.tonalIcon(
           onPressed: onAddMore,
@@ -89,7 +105,15 @@ class DeliveryLimitNotice extends StatelessWidget {
                 Text(title, style: theme.textTheme.titleSmall!.copyWith(color: const Color(0xFF8A2F1F))),
                 const SizedBox(height: 2),
                 Text(body, style: theme.textTheme.bodySmall),
-                if (pickupDays) ...[
+                if (points.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    l is TooFew
+                        ? 'O pide con entrega especial en $names 📍: ahí no hay mínimo.'
+                        : 'Puedes pedir con entrega especial en $names 📍 y recogerlo ahí.',
+                    style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700, color: Pan.cacao),
+                  ),
+                ] else if (pickupDays) ...[
                   const SizedBox(height: 4),
                   Text(
                     l is TooFew
@@ -98,7 +122,7 @@ class DeliveryLimitNotice extends StatelessWidget {
                     style: theme.textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700, color: Pan.cacao),
                   ),
                 ],
-                if (l is TooFar && onWhatsApp != null && !pickupDays) ...[
+                if (l is TooFar && onWhatsApp != null && !pickupDays && points.isEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
                     'Escríbenos y vemos cómo le hacemos 🐻',

@@ -12,6 +12,7 @@ import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
 import '../logic/market.dart' show marketExtrasFrom, marketPricesFrom;
+import '../logic/pickup_points.dart' show upsertPickupPoint;
 import '../models.dart';
 import 'updates.dart';
 
@@ -347,29 +348,27 @@ class Repo {
               ?PickupPoint.fromMap(p),
           ]);
 
-  /// Guarda (o actualiza, por nombre) un lugar frecuente.
-  Future<void> savePickupPoint(PickupPoint p) async {
-    final ref = _db.collection('config').doc('puntos');
-    await _db.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      final list = [
-        for (final x in (snap.data()?['lista'] as List? ?? const []))
-          if (PickupPoint.fromMap(x) case final q? when !q.sameAs(p)) q,
-        p,
-      ];
-      tx.set(ref, {'lista': [for (final q in list) q.toMap()]});
-    });
-  }
+  /// Guarda (o actualiza, por nombre) un lugar frecuente. Al abrir un día especial
+  /// no se le quita el switch "lo pueden elegir los clientes" si ya lo tenía.
+  Future<void> savePickupPoint(PickupPoint p) => _editPickupPoints(
+      (list) => upsertPickupPoint(list, p, keepCustomerSwitch: true));
 
-  Future<void> removePickupPoint(PickupPoint p) async {
+  /// Cambia un lugar guardado desde Ajustes (nombre, mapa, indicaciones o el switch).
+  Future<void> updatePickupPoint(PickupPoint old, PickupPoint next) =>
+      _editPickupPoints((list) => upsertPickupPoint(list, next, replacing: old));
+
+  Future<void> removePickupPoint(PickupPoint p) =>
+      _editPickupPoints((list) => [for (final q in list) if (!q.sameAs(p)) q]);
+
+  Future<void> _editPickupPoints(List<PickupPoint> Function(List<PickupPoint>) edit) async {
     final ref = _db.collection('config').doc('puntos');
     await _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
       final list = [
         for (final x in (snap.data()?['lista'] as List? ?? const []))
-          if (PickupPoint.fromMap(x) case final q? when !q.sameAs(p)) q.toMap(),
+          ?PickupPoint.fromMap(x),
       ];
-      tx.set(ref, {'lista': list});
+      tx.set(ref, {'lista': [for (final q in edit(list)) q.toSavedMap()]});
     });
   }
 
@@ -448,10 +447,13 @@ class Repo {
   /// Regresa cuántos panes gratis le puso el servidor al pedido.
   /// [creditShown] es el saldo a favor que se le descontó en la pantalla (null si
   /// todavía no se sabía su saldo: entonces no se descuenta y se queda para después).
-  Future<int> createOrder(BakeryOrder o, {double? creditShown}) async {
+  Future<int> createOrder(BakeryOrder o, {double? creditShown, String? chosenPoint}) async {
     try {
       final r = await FirebaseFunctions.instance.httpsCallable('hacerPedido').call<Object?>({
         ...o.toNewOrderMap(),
+        // Eligió "Entrega especial en Acuity" en un día a domicilio: el servidor
+        // revisa que ese lugar se pueda elegir y pone su ubicación (sin envío).
+        'puntoElegido': ?chosenPoint,
         // Qué versión de la app trae: con una vieja el servidor no deja pedir.
         'app': await Updates.appInfo(),
         // El envío que vio el cliente: si el servidor calcula otro, no se hace el

@@ -310,7 +310,18 @@ class PickupPoint {
   /// Indicaciones para encontrarte ahí ("Entrada principal, junto a la cafetería").
   final String notes;
 
-  const PickupPoint({required this.name, required this.lat, required this.lng, this.notes = ''});
+  /// Solo en los lugares guardados (config/puntos): el cliente lo puede elegir en
+  /// "Entregar en" cualquier día a domicilio, además de sus direcciones
+  /// (por ejemplo "Entrega especial en Acuity"). Lo prende el dueño en Ajustes.
+  final bool forCustomers;
+
+  const PickupPoint({
+    required this.name,
+    required this.lat,
+    required this.lng,
+    this.notes = '',
+    this.forCustomers = false,
+  });
 
   static PickupPoint? fromMap(Object? v) {
     if (v is! Map) return null;
@@ -323,10 +334,23 @@ class PickupPoint {
       lat: lat.toDouble(),
       lng: lng.toDouble(),
       notes: v['notes'] as String? ?? '',
+      forCustomers: v['clientes'] == true,
     );
   }
 
+  /// Como se guarda en el día (deliveryDays/{fecha}.punto).
   Map<String, dynamic> toMap() => {'name': name, 'lat': lat, 'lng': lng, 'notes': notes};
+
+  /// Como se guarda en los lugares frecuentes (config/puntos.lista), con el switch.
+  Map<String, dynamic> toSavedMap() => {...toMap(), if (forCustomers) 'clientes': true};
+
+  PickupPoint copyWith({String? name, double? lat, double? lng, String? notes, bool? forCustomers}) => PickupPoint(
+        name: name ?? this.name,
+        lat: lat ?? this.lat,
+        lng: lng ?? this.lng,
+        notes: notes ?? this.notes,
+        forCustomers: forCustomers ?? this.forCustomers,
+      );
 
   /// Lo que se guarda como dirección del pedido.
   String get label => 'Entrega en $name';
