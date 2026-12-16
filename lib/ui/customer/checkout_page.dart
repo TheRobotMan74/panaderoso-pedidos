@@ -682,7 +682,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
         ),
 
         // ----- Dirección (o el lugar del día especial) -----
-        if (pickup != null) ...[
+        if (day?.pickup != null) ...[
+          // Día especial: todos al lugar de ese día (no hay nada que elegir).
           const SectionTitle('Entregar en'),
           PickupDayNotice(day: day!, showDate: false),
         ] else if (onlyPickupDays) ...[
