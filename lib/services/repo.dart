@@ -11,6 +11,7 @@ import '../logic/account.dart' show VerifySend;
 import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
+import '../logic/insumos.dart';
 import '../logic/market.dart' show marketExtrasFrom, marketPricesFrom;
 import '../logic/pickup_points.dart' show upsertPickupPoint;
 import '../models.dart';
@@ -23,7 +24,8 @@ import 'updates.dart';
 /// lo que solo se vende ahí, como el café, y los precios fijos, en config/mercadito),
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
 /// saldos (saldo a favor de cada cliente; solo lo escribe el servidor),
-/// config/costos (lo que cuesta hacer cada pan, para la ganancia real; solo el dueño).
+/// config/costos (lo que cuesta hacer cada pan y su receta, para la ganancia real; solo el dueño),
+/// insumos, compras y mermas (inventario de lo que se usa para hornear; solo el dueño).
 class Repo {
   Repo._();
   static final instance = Repo._();
@@ -423,6 +425,78 @@ class Repo {
         'gasolina': on,
         'gasolinaPorKm': perKm ?? FieldValue.delete(),
       }, SetOptions(merge: true));
+
+  // ---------- Insumos (inventario, compras y precios) ----------
+  // Solo los lee y escribe el dueño (firestore.rules). Ver logic/insumos.dart.
+  // Sin await al llamarlos: así se puede anotar una compra en la tienda sin señal.
+
+  CollectionReference<Map<String, dynamic>> get _supplies => _db.collection('insumos');
+  CollectionReference<Map<String, dynamic>> get _purchases => _db.collection('compras');
+  CollectionReference<Map<String, dynamic>> get _waste => _db.collection('mermas');
+
+  Stream<List<Supply>> supplies() =>
+      _supplies.snapshots().map((s) => [for (final d in s.docs) Supply.fromMap(d.id, d.data())]);
+
+  Stream<List<Purchase>> purchases() =>
+      _purchases.snapshots().map((s) => [for (final d in s.docs) Purchase.fromMap(d.id, d.data())]);
+
+  Stream<List<Waste>> waste() =>
+      _waste.snapshots().map((s) => [for (final d in s.docs) Waste.fromMap(d.id, d.data())]);
+
+  /// Guarda un insumo sin tocar su conteo (ese va en [saveCounts]).
+  Future<void> saveSupply(Supply s) =>
+      _supplies.doc(s.id).set(s.toMap()..remove('conteo'), SetOptions(merge: true));
+
+  Future<void> deleteSupply(String id) => _supplies.doc(id).delete();
+
+  /// Guarda lo contado: id del insumo → conteo.
+  Future<void> saveCounts(Map<String, StockCount> counts) {
+    final batch = _db.batch();
+    counts.forEach((id, c) => batch.set(_supplies.doc(id), {'conteo': c.toMap()}, SetOptions(merge: true)));
+    return batch.commit();
+  }
+
+  String newPurchaseId() => _purchases.doc().id;
+
+  /// Guarda una compra. Con [before], también pone lo que quedaba antes (la
+  /// primera vez, cuando el insumo nunca se ha contado).
+  Future<void> savePurchase(Purchase p, {StockCount? before}) {
+    final batch = _db.batch()..set(_purchases.doc(p.id), p.toMap());
+    if (before != null) {
+      batch.set(_supplies.doc(p.supplyId), {'conteo': before.toMap()}, SetOptions(merge: true));
+    }
+    return batch.commit();
+  }
+
+  Future<void> deletePurchase(String id) => _purchases.doc(id).delete();
+
+  /// Anota pan que se horneó y no se vendió.
+  Future<void> addWaste(Waste w) => _waste.doc().set(w.toMap());
+
+  Future<void> deleteWaste(String id) => _waste.doc(id).delete();
+
+  /// Mete de un jalón lo que viene de la hoja: insumos nuevos, compras y recetas.
+  Future<void> importSupplies({
+    required List<Supply> supplies,
+    required List<Purchase> purchases,
+    required List<ItemCost> recipes,
+  }) async {
+    final writes = <void Function(WriteBatch)>[
+      for (final s in supplies) (b) => b.set(_supplies.doc(s.id), s.toMap(), SetOptions(merge: true)),
+      for (final p in purchases) (b) => b.set(_purchases.doc(p.id), p.toMap()),
+      for (final r in recipes)
+        (b) => b.set(_costs, {
+              'items': {r.id: r.toMap()},
+            }, SetOptions(mergeFields: [FieldPath(['items', r.id])])),
+    ];
+    for (var i = 0; i < writes.length; i += 400) {
+      final batch = _db.batch();
+      for (final w in writes.skip(i).take(400)) {
+        w(batch);
+      }
+      await batch.commit();
+    }
+  }
 
   // ---------- Pedidos ----------
 

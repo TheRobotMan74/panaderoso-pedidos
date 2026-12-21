@@ -91,6 +91,20 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // Insumos (lo que hay para hornear), sus compras y el pan que no se vendió.
+    // Son los números del negocio: solo los ve y los escribe el dueño.
+    match /insumos/{id} {
+      allow read, write: if isOwner();
+    }
+
+    match /compras/{id} {
+      allow read, write: if isOwner();
+    }
+
+    match /mermas/{id} {
+      allow read, write: if isOwner();
+    }
+
     // Ubicación en vivo del repartidor. Solo la ven los clientes con pedido ese día
     // (y no los que bloqueaste).
     match /tracking/{doc} {

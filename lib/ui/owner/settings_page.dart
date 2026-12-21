@@ -13,9 +13,9 @@ import '../location_picker_page.dart';
 import '../theme.dart';
 import '../update_watcher.dart';
 import '../widgets.dart';
-import 'costs_page.dart' show openCosts;
 import 'flavors_editor.dart';
 import 'pickup_points_settings.dart';
+import 'supplies_page.dart' show openSupplies;
 
 /// Datos para transferencias y reglas de envío.
 class SettingsPage extends StatelessWidget {
@@ -575,14 +575,14 @@ class _SettingsFormState extends State<_SettingsForm> {
         const SectionTitle('Sabores', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
         const FlavorsSettings(),
         const Divider(height: 40),
-        const SectionTitle('Costos y ganancia', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
+        const SectionTitle('Insumos, recetas y ganancia', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.savings_rounded, color: Pan.caramelo),
-          title: const Text('Lo que te cuesta cada pan'),
-          subtitle: const Text('Insumos de cada pan y gasolina, para ver tu ganancia real en Ventas'),
+          title: const Text('Insumos y recetas'),
+          subtitle: const Text('Lo que tienes, lo que te cuesta cada pan y tus compras, para ver tu ganancia real'),
           trailing: const Icon(Icons.chevron_right_rounded, color: Pan.canela),
-          onTap: () => openCosts(context),
+          onTap: () => openSupplies(context),
         ),
         const Divider(height: 40),
         const SectionTitle('Promociones', padding: EdgeInsets.fromLTRB(4, 4, 4, 4)),

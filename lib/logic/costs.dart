@@ -1,7 +1,11 @@
 import '../models.dart';
 import 'day_route.dart';
+import 'insumos.dart';
 import 'sales.dart';
 import 'schedule.dart';
+import 'units.dart';
+
+export 'units.dart';
 
 /// Ganancia real: lo vendido menos lo que cuesta hacer el pan (insumos) y,
 /// si quieres, la gasolina del reparto.
@@ -11,7 +15,7 @@ import 'schedule.dart';
 /// documento config/costos (solo lo lee el dueño; ver firestore.rules):
 ///
 /// ```
-/// items: { <productId>: { nombre, historial: [{desde: 'AAAA-MM-DD', costo}], receta: {...} } }
+/// items: { <productId>: { nombre, historial: [{desde: 'AAAA-MM-DD', costo, receta?}], receta: {...} } }
 /// gasolina: true/false        (restar la gasolina; sin el campo = sí)
 /// gasolinaPorKm: 4.0          (sin el campo = el precio por km del envío)
 /// ```
@@ -19,50 +23,19 @@ import 'schedule.dart';
 /// Cada costo guarda desde qué día cuenta: si la harina sube y cambias el costo,
 /// lo que ya vendiste se queda con el costo de antes. Lo vendido antes del
 /// primer costo que pusiste usa ese primer costo.
-
-/// Unidades de la calculadora de receta.
-enum CostUnit { g, kg, ml, l, pza }
-
-const costUnitLabels = {
-  CostUnit.g: 'g',
-  CostUnit.kg: 'kg',
-  CostUnit.ml: 'ml',
-  CostUnit.l: 'L',
-  CostUnit.pza: 'pza',
-};
-
-extension CostUnitX on CostUnit {
-  String get label => costUnitLabels[this]!;
-
-  /// Peso, volumen o piezas: solo se convierte dentro de la misma familia.
-  int get family => switch (this) {
-    CostUnit.g || CostUnit.kg => 0,
-    CostUnit.ml || CostUnit.l => 1,
-    CostUnit.pza => 2,
-  };
-
-  /// Cuánto vale en la unidad chica de su familia (1 kg = 1000 g).
-  double get factor => switch (this) {
-    CostUnit.kg || CostUnit.l => 1000,
-    _ => 1,
-  };
-
-  /// Las unidades con las que se puede medir lo que usas si compras en esta.
-  List<CostUnit> get sameFamily => [
-    for (final u in CostUnit.values)
-      if (u.family == family) u,
-  ];
-
-  /// La unidad chica de la familia (para lo que usas: compras en kg, usas en g).
-  CostUnit get small => sameFamily.first;
-}
-
-CostUnit costUnitFrom(Object? v) =>
-    CostUnit.values.firstWhere((u) => u.name == v, orElse: () => CostUnit.pza);
+///
+/// Si el costo sale de una receta con insumos del catálogo (logic/insumos.dart),
+/// ese renglón del historial lleva su receta y el costo se saca con el precio que
+/// tenía cada insumo ese día: al anotar una compra, el costo del pan se mueve solo.
+/// "costo" es entonces solo el de cuando se guardó, por si falta el catálogo.
 
 /// Un insumo de la receta: lo que pagas por el paquete y cuánto usas en una tanda.
 /// "Compro 1 kg de mantequilla a $180 y uso 250 g" → $45.
+///
+/// Con [supplyId] es un insumo del catálogo: su precio sale de ahí (la última
+/// compra) y lo de "compro" es solo una copia de cuando se guardó.
 class Ingredient {
+  final String? supplyId;
   final String name;
   final double buyQty;
   final CostUnit buyUnit;
@@ -71,6 +44,7 @@ class Ingredient {
   final CostUnit useUnit;
 
   const Ingredient({
+    this.supplyId,
     this.name = '',
     this.buyQty = 1,
     this.buyUnit = CostUnit.kg,
@@ -79,10 +53,37 @@ class Ingredient {
     this.useUnit = CostUnit.g,
   });
 
+  /// Usa [useQty] de un insumo del catálogo, con el precio que tiene hoy.
+  factory Ingredient.of(
+    Supply s, {
+    required double useQty,
+    required CostUnit useUnit,
+    required SupplyBook book,
+  }) => Ingredient(
+    supplyId: s.id,
+    name: s.name,
+    buyQty: s.packSize,
+    buyUnit: s.unit,
+    buyPrice: (book.priceOf(s.id) ?? 0) * s.packSize,
+    useQty: useQty,
+    useUnit: useUnit.family == s.unit.family ? useUnit : s.unit,
+  );
+
+  /// Lo que usas en una tanda, en la unidad chica.
+  double get useBase => useQty * useUnit.factor;
+
   /// Lo que cuesta lo que usas en una tanda. Null si falta algún dato.
   double? get cost {
     if (buyQty <= 0 || buyPrice < 0 || useQty < 0 || buyUnit.family != useUnit.family) return null;
-    return buyPrice * (useQty * useUnit.factor) / (buyQty * buyUnit.factor);
+    return buyPrice * useBase / (buyQty * buyUnit.factor);
+  }
+
+  /// Lo que cuesta con el precio del catálogo en [date] (sin fecha: hoy). Si no es
+  /// del catálogo, o ahí no tiene precio, el que traía guardado.
+  double? costOn(SupplyBook? book, [String? date]) {
+    final id = supplyId;
+    final per = id == null ? null : book?.priceOf(id, date);
+    return per == null || useQty < 0 ? cost : per * useBase;
   }
 
   Ingredient copyWith({
@@ -98,6 +99,7 @@ class Ingredient {
     // Si cambias la unidad de compra a otra familia, lo que usas se pasa a la chica de esa familia.
     if (uu.family != bu.family) uu = bu.small;
     return Ingredient(
+      supplyId: supplyId,
       name: name ?? this.name,
       buyQty: buyQty ?? this.buyQty,
       buyUnit: bu,
@@ -111,6 +113,7 @@ class Ingredient {
     final bu = costUnitFrom(m['unidadCompra']);
     final uu = costUnitFrom(m['unidadUsa']);
     return Ingredient(
+      supplyId: m['insumo'] as String?,
       name: m['nombre'] as String? ?? '',
       buyQty: (m['compra'] as num?)?.toDouble() ?? 1,
       buyUnit: bu,
@@ -121,6 +124,7 @@ class Ingredient {
   }
 
   Map<String, dynamic> toMap() => {
+    'insumo': ?supplyId,
     'nombre': name.trim(),
     'compra': buyQty,
     'unidadCompra': buyUnit.name,
@@ -134,21 +138,63 @@ class Ingredient {
 class Recipe {
   final int pieces;
   final List<Ingredient> ingredients;
-  const Recipe({this.pieces = 0, this.ingredients = const []});
 
-  /// Lo que cuesta la tanda (solo los insumos que tienen todos sus datos).
-  double get batchCost => ingredients.fold(0.0, (s, i) => s + (i.cost ?? 0));
+  /// Gas, luz y merma de la tanda, en pesos (no salen del inventario).
+  final double extra;
+  const Recipe({this.pieces = 0, this.ingredients = const [], this.extra = 0});
+
+  /// Lo que cuesta la tanda (solo los insumos que tienen todos sus datos), con los
+  /// precios del catálogo en [date] (sin fecha: hoy).
+  double batchCostOn(SupplyBook? book, [String? date]) =>
+      ingredients.fold(extra, (s, i) => s + (i.costOn(book, date) ?? 0));
+
+  double get batchCost => batchCostOn(null);
 
   /// Costo por pieza. Null si no se puede sacar (sin piezas o sin insumos con costo).
-  double? get perPiece {
-    if (pieces <= 0 || !ingredients.any((i) => (i.cost ?? 0) > 0)) return null;
-    return batchCost / pieces;
+  double? perPieceOn(SupplyBook? book, [String? date]) {
+    if (pieces <= 0 || !ingredients.any((i) => (i.costOn(book, date) ?? 0) > 0)) return null;
+    return batchCostOn(book, date) / pieces;
   }
 
-  bool get isEmpty => pieces <= 0 && ingredients.every((i) => i.name.trim().isEmpty && i.buyPrice == 0);
+  double? get perPiece => perPieceOn(null);
 
-  Recipe copyWith({int? pieces, List<Ingredient>? ingredients}) =>
-      Recipe(pieces: pieces ?? this.pieces, ingredients: ingredients ?? this.ingredients);
+  /// Usa insumos del catálogo (su costo se mueve con las compras y baja el inventario).
+  bool get linked => ingredients.any((i) => i.supplyId != null);
+
+  /// Lo que gasta una pieza de cada insumo del catálogo (unidad chica).
+  Map<String, double> get usePerPiece {
+    if (pieces <= 0) return const {};
+    final out = <String, double>{};
+    for (final i in ingredients) {
+      final id = i.supplyId;
+      if (id == null || i.useBase <= 0) continue;
+      out.update(id, (v) => v + i.useBase / pieces, ifAbsent: () => i.useBase / pieces);
+    }
+    return out;
+  }
+
+  /// Insumos que no tienen precio en el catálogo ni guardado.
+  List<Ingredient> missingPrices(SupplyBook? book) => [
+    for (final i in ingredients)
+      if (i.useQty > 0 && (i.costOn(book) ?? 0) <= 0) i,
+  ];
+
+  bool get isEmpty =>
+      pieces <= 0 &&
+      extra <= 0 &&
+      ingredients.every((i) => i.supplyId == null && i.name.trim().isEmpty && i.buyPrice == 0);
+
+  /// Pide lo mismo que [o] (sin fijarse en los precios).
+  bool sameAs(Recipe o) {
+    if (pieces != o.pieces || (extra - o.extra).abs() >= 0.005) return false;
+    if (ingredients.length != o.ingredients.length) return false;
+    for (var k = 0; k < ingredients.length; k++) {
+      final a = ingredients[k], b = o.ingredients[k];
+      if (a.supplyId != b.supplyId || (a.useBase - b.useBase).abs() >= 0.0005) return false;
+      if (a.supplyId == null && (a.name != b.name || a.cost != b.cost)) return false;
+    }
+    return true;
+  }
 
   static Recipe? fromMap(Object? m) {
     if (m is! Map) return null;
@@ -158,6 +204,7 @@ class Recipe {
         for (final e in (m['insumos'] as List? ?? const []))
           if (e is Map) Ingredient.fromMap(Map<String, dynamic>.from(e)),
       ],
+      extra: (m['otros'] as num?)?.toDouble() ?? 0,
     );
   }
 
@@ -165,8 +212,9 @@ class Recipe {
     'piezas': pieces,
     'insumos': [
       for (final i in ingredients)
-        if (i.name.trim().isNotEmpty || i.buyPrice > 0) i.toMap(),
+        if (i.supplyId != null || i.name.trim().isNotEmpty || i.buyPrice > 0) i.toMap(),
     ],
+    if (extra > 0) 'otros': extra,
   };
 }
 
@@ -175,7 +223,20 @@ class CostEntry {
   /// AAAA-MM-DD.
   final String from;
   final double cost;
-  const CostEntry(this.from, this.cost);
+
+  /// El costo sale de esta receta, con el precio de los insumos de cada día.
+  /// Null = costo fijo, puesto a mano.
+  final Recipe? recipe;
+  const CostEntry(this.from, this.cost, {this.recipe});
+
+  /// El costo en [date] (sin fecha: hoy).
+  double costOn(SupplyBook? book, [String? date]) => recipe?.perPieceOn(book, date) ?? cost;
+
+  bool _sameAs(CostEntry o) {
+    final a = recipe, b = o.recipe;
+    if (a == null && b == null) return (cost - o.cost).abs() < 0.005;
+    return a != null && b != null && a.sameAs(b);
+  }
 }
 
 /// Lo que cuesta hacer una pieza de un pan (o un vaso de café).
@@ -191,22 +252,23 @@ class ItemCost {
 
   const ItemCost({required this.id, this.name = '', this.history = const [], this.recipe});
 
-  /// El costo de hoy (el último que pusiste). Null = no tiene costo.
+  /// El costo como se guardó la última vez. Null = no tiene costo. Para el de hoy,
+  /// con los precios de las compras, usa [CostBook.currentOf].
   double? get current => history.isEmpty ? null : history.last.cost;
 
+  /// El costo de hoy sale de la receta (se mueve solo con las compras).
+  bool get live => history.isNotEmpty && history.last.recipe != null;
+
   /// El costo que tenía en [date] (AAAA-MM-DD o id de reparto).
-  double? costOn(String date) {
+  double? costOn(String date, [SupplyBook? book]) {
     if (history.isEmpty) return null;
     final d = dayDateOf(date);
-    var cost = history.first.cost;
+    var entry = history.first;
     for (final e in history) {
-      if (e.from.compareTo(d) <= 0) {
-        cost = e.cost;
-      } else {
-        break;
-      }
+      if (e.from.compareTo(d) > 0) break;
+      entry = e;
     }
-    return cost;
+    return entry.costOn(book, d);
   }
 
   /// El costo anterior al de hoy (para decir "antes era $X"). Null si no hubo cambio.
@@ -214,22 +276,25 @@ class ItemCost {
 
   /// Con el costo nuevo [cost] puesto desde [today]. Con [everything] se borra
   /// el historial y el costo cuenta para todo (sirve para corregir un error).
+  /// Con [follow] el costo sigue a [recipe] y se mueve con las compras.
   ItemCost withCost(
     double cost, {
     required String today,
     bool everything = false,
     String? name,
     Recipe? recipe,
+    bool follow = false,
   }) {
+    final entry = CostEntry(today, cost, recipe: follow ? recipe : null);
     final List<CostEntry> h;
     if (everything || history.isEmpty) {
-      h = [CostEntry(today, cost)];
+      h = [entry];
     } else {
       h = [
         for (final e in history)
           if (e.from.compareTo(today) < 0) e,
       ];
-      if (h.isEmpty || (h.last.cost - cost).abs() >= 0.005) h.add(CostEntry(today, cost));
+      if (h.isEmpty || !h.last._sameAs(entry)) h.add(entry);
     }
     return ItemCost(id: id, name: name ?? this.name, history: h, recipe: recipe ?? this.recipe);
   }
@@ -238,7 +303,11 @@ class ItemCost {
     final h = <CostEntry>[
       for (final e in (m['historial'] as List? ?? const []))
         if (e is Map && e['desde'] is String && e['costo'] is num)
-          CostEntry(e['desde'] as String, (e['costo'] as num).toDouble()),
+          CostEntry(
+            e['desde'] as String,
+            (e['costo'] as num).toDouble(),
+            recipe: Recipe.fromMap(e['receta']),
+          ),
     ]..sort((a, b) => a.from.compareTo(b.from));
     return ItemCost(
       id: id,
@@ -251,11 +320,17 @@ class ItemCost {
   Map<String, dynamic> toMap() => {
     'nombre': name,
     'historial': [
-      for (final e in history) {'desde': e.from, 'costo': e.cost},
+      for (final e in history) {'desde': e.from, 'costo': e.cost, 'receta': ?e.recipe?.toMap()},
     ],
     if (recipe != null && !recipe!.isEmpty) 'receta': recipe!.toMap(),
   };
 }
+
+/// Las recetas sin pan en el catálogo (un pan que todavía no vendes) se guardan
+/// junto a los costos, con un id que empieza así.
+const looseRecipePrefix = 'receta-';
+
+bool isLooseRecipe(String id) => id.startsWith(looseRecipePrefix);
 
 /// Todos los costos (documento config/costos).
 class CostBook {
@@ -267,15 +342,31 @@ class CostBook {
   /// Pesos por km de gasolina. Null = el mismo precio por km del envío (Ajustes → Envío).
   final double? gasPerKm;
 
-  const CostBook({this.items = const {}, this.gas = true, this.gasPerKm});
+  /// El catálogo de insumos, para sacar los costos con los precios de las compras.
+  /// Null = todavía no carga (se usan los costos como se guardaron).
+  final SupplyBook? supplies;
+
+  const CostBook({this.items = const {}, this.gas = true, this.gasPerKm, this.supplies});
+
+  CostBook withSupplies(SupplyBook? book) =>
+      CostBook(items: items, gas: gas, gasPerKm: gasPerKm, supplies: book);
 
   /// Todavía no hay ningún costo puesto.
-  bool get isEmpty => !items.values.any((i) => i.current != null);
+  bool get isEmpty => !items.values.any((i) => i.current != null && !isLooseRecipe(i.id));
 
   ItemCost? operator [](String id) => items[id];
 
   /// Lo que costaba una pieza de [productId] en [date]. Null = sin costo.
-  double? costOf(String productId, String date) => items[productId]?.costOn(date);
+  double? costOf(String productId, String date) => items[productId]?.costOn(date, supplies);
+
+  /// Lo que cuesta hoy una pieza. Null = sin costo.
+  double? currentOf(String productId) => items[productId]?.history.lastOrNull?.costOn(supplies);
+
+  /// Recetas de panes que no están en el catálogo, por nombre.
+  List<ItemCost> get looseRecipes => [
+    for (final i in items.values)
+      if (isLooseRecipe(i.id) && i.recipe != null) i,
+  ]..sort((a, b) => plainText(a.name).compareTo(plainText(b.name)));
 
   /// El precio por km que se usa para la gasolina.
   double gasPriceFor(AppConfig cfg) => gasPerKm ?? cfg.shipping.pricePerKm;

@@ -376,10 +376,10 @@ void main() {
       expect(find.textContaining('Sin costo: Dona (10)'), findsOneWidget);
     });
 
-    testWidgets('lista de costos y la calculadora de receta', (t) async {
+    testWidgets('recetario: costo puesto a mano y panes sin receta', (t) async {
       await pump(
         t,
-        CostsBody(
+        RecipesTab(
           products: const [
             Product(id: _choc, name: 'Chocolatín', price: 35),
             Product(id: _dona, name: 'Dona', price: 20),
@@ -393,24 +393,8 @@ void main() {
       expect(t.takeException(), isNull);
       expect(find.text(r'Cuesta $9'), findsOneWidget);
       expect(find.text(r'Te deja $26'), findsOneWidget);
-      expect(find.text('Poner costo'), findsNWidgets(2));
-      expect(find.text('Tienen costo 1 de 2 panes.'), findsOneWidget);
-
-      await pump(t, CostEditor(id: _dona, name: 'Dona', price: 20, now: _now, openRecipe: true), width: 320);
-      expect(t.takeException(), isNull);
-      final fields = find.byType(TextField);
-      // 0 = costo, 1 = piezas de la tanda, 2 = nombre, 3 = compras, 4 = precio, 5 = usas.
-      await t.enterText(fields.at(1), '20');
-      await t.enterText(fields.at(2), 'Harina');
-      await t.enterText(fields.at(3), '1');
-      await t.enterText(fields.at(4), '30');
-      await t.enterText(fields.at(5), '500');
-      await t.pumpAndSettle();
-      // 1 kg a $30, usas 500 g = $15 ÷ 20 = $0.75 por pieza.
-      expect(find.text(r'$15'), findsOneWidget);
-      expect(find.textContaining(r'= $0.75 por pieza'), findsOneWidget);
-      expect((t.widget<TextField>(fields.at(0))).controller!.text, '0.75');
-      expect(find.textContaining(r'Te deja $19.25 por pieza'), findsOneWidget);
+      expect(find.text('Poner receta'), findsNWidgets(2));
+      expect(find.text('Tienen receta 0 de 2 panes.'), findsOneWidget);
     });
   });
 }

@@ -17,6 +17,9 @@ String dayTitle(String dayId, Iterable<DeliveryDay> days) {
   return capitalize(dayLabel(dayId)) + (tag == null ? '' : ' · $tag');
 }
 
+/// "15 nov".
+String shortDate(String date) => DateFormat('d MMM', 'es_MX').format(parseDateKey(date)).replaceAll('.', '');
+
 /// "20 nov, 6:00 p. m."
 String dateTimeLabel(DateTime d) => DateFormat("d MMM, h:mm a", 'es_MX').format(d);
 
