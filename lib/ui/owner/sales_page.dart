@@ -4,6 +4,7 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../../logic/costs.dart';
+import '../../logic/inventory.dart';
 import '../../logic/sales.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
@@ -12,8 +13,9 @@ import '../format.dart';
 import '../product_image.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'costs_page.dart';
 import 'history_page.dart';
+import 'supplies_page.dart';
+import 'supply_loader.dart';
 
 /// Colores de la gráfica (revisados para daltonismo y contraste sobre el papel
 /// de las tarjetas): a domicilio en caramelo, mercadito en azul.
@@ -212,7 +214,6 @@ class _SalesPageState extends State<SalesPage> {
   late final Stream<List<BakeryOrder>> _orders = Repo.instance.allOrders();
   late final Stream<List<MarketSale>> _sales = Repo.instance.allMarketSales().handleError((_) {});
   late final Stream<List<Market>> _markets = Repo.instance.allMarkets().handleError((_) {});
-  late final Stream<CostBook> _costs = Repo.instance.costs().handleError((_) {});
   late final Stream<AppConfig> _config = Repo.instance.config().handleError((_) {});
 
   void _setRange(SalesRange r) {
@@ -232,9 +233,9 @@ class _SalesPageState extends State<SalesPage> {
         title: const Text('Ventas'),
         actions: [
           IconButton(
-            tooltip: 'Lo que te cuesta cada pan',
-            onPressed: () => openCosts(context),
-            icon: const Icon(Icons.savings_rounded),
+            tooltip: 'Insumos y recetas',
+            onPressed: () => openSupplies(context),
+            icon: const Icon(Icons.inventory_2_rounded),
           ),
         ],
       ),
@@ -283,9 +284,8 @@ class _SalesPageState extends State<SalesPage> {
                 stream: _sales,
                 builder: (context, sSnap) => StreamBuilder<List<Market>>(
                   stream: _markets,
-                  builder: (context, mSnap) => StreamBuilder<CostBook>(
-                    stream: _costs,
-                    builder: (context, cSnap) => StreamBuilder<AppConfig>(
+                  builder: (context, mSnap) => SupplyLoader(
+                    builder: (context, supplies) => StreamBuilder<AppConfig>(
                       stream: _config,
                       builder: (context, aSnap) {
                         if (oSnap.hasError) {
@@ -298,7 +298,18 @@ class _SalesPageState extends State<SalesPage> {
                           orders: oSnap.data!,
                           sales: sSnap.data ?? const [],
                           markets: mSnap.data ?? const [],
-                          costs: cSnap.data,
+                          costs: supplies?.costs,
+                          inventory: supplies == null || supplies.error != null
+                              ? null
+                              : Inventory.compute(
+                                  book: supplies.book,
+                                  costs: supplies.costs,
+                                  orders: oSnap.data!,
+                                  sales: sSnap.data ?? const [],
+                                  openMarket: mSnap.data?.where((m) => m.open).firstOrNull,
+                                  waste: supplies.waste,
+                                  now: now,
+                                ),
                           config: aSnap.data ?? const AppConfig(),
                           now: now,
                         );
@@ -325,6 +336,9 @@ class SalesBody extends StatelessWidget {
   /// Lo que cuesta hacer cada pan. Null = todavía no carga (no se enseña la ganancia).
   final CostBook? costs;
 
+  /// Los insumos que quedan. Null = todavía no cargan (o falta publicar las reglas).
+  final Inventory? inventory;
+
   /// Para la gasolina: punto de salida y precio por km.
   final AppConfig config;
   final DateTime now;
@@ -335,6 +349,7 @@ class SalesBody extends StatelessWidget {
     this.sales = const [],
     this.markets = const [],
     this.costs,
+    this.inventory,
     this.config = const AppConfig(),
     required this.now,
   });
@@ -355,6 +370,9 @@ class SalesBody extends StatelessWidget {
         message:
             'Cuando entregues pedidos o vendas en el mercadito, aquí ves cuánto llevas, '
             'qué pan sale más y quiénes son tus mejores clientes.',
+        action: inventory == null
+            ? null
+            : TextButton(onPressed: () => openSupplies(context), child: const Text('Ver mis insumos')),
       );
     }
     final c = costs;
@@ -375,6 +393,7 @@ class SalesBody extends StatelessWidget {
       _HeroCard(stats: s, before: prev),
       if (s.total > 0 && c != null)
         profit == null ? const ProfitInvite() : ProfitCard(profit: profit, before: profitBefore),
+      if (inventory != null) SuppliesCard(inventory: inventory!),
       if (insights.isNotEmpty) _InsightsCard(lines: insights),
       if (s.total > 0) _ChartCard(stats: s, now: now),
       if (s.total > 0) _MoneyCard(stats: s),
@@ -1244,8 +1263,9 @@ class _ProductsCard extends StatelessWidget {
     final gifts = bread.fold(0, (a, p) => a + p.gifts);
     Widget row(ProductSales p) {
       final flavors = [
-        ...(p.flavors.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
-            .map((e) => '${e.key} ${e.value}'),
+        ...(p.flavors.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).map(
+          (e) => '${e.key} ${e.value}',
+        ),
         if (p.gifts > 0) '🎁 ${p.gifts} de regalo',
       ].join(' · ');
       final unit = p.extra ? _plural(p.pieces, 'vendido', 'vendidos') : _plural(p.pieces, 'pieza', 'piezas');

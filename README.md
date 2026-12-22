@@ -195,17 +195,37 @@ Panel → **Demanda** → tarjeta "Ventas de esta semana" (arriba) → pantalla 
 
 En Ventas, la tarjeta **Ganancia real**: lo vendido menos los insumos y la gasolina del reparto.
 
-- El costo de cada pan (y del café del mercadito) se pone en **Ventas → alcancía** (arriba a la derecha)
-  o en **Ajustes → Costos y ganancia**. Se escribe directo o se saca con la calculadora de receta
-  (lo que compras, lo que usas en una tanda y cuántas piezas salen).
+- El costo de cada pan (y del café del mercadito) sale de su receta y del precio actual de cada insumo
+  (ver "Insumos y recetas"). También se puede escribir a mano.
 - Los insumos de las piezas regaladas (lealtad, bienvenida) también se restan.
-- Cada costo guarda desde qué día cuenta: si cambias un costo, lo vendido antes se queda con el de antes
+- Cada costo cuenta desde su día: lo vendido antes se queda con la receta y los precios de ese día
   (o "Para todo", para corregir un error).
 - Gasolina (se puede apagar): la ruta más corta de cada reparto desde el punto de salida (y de regreso si
   así está en Ajustes), en línea recta × 1.3, por el precio por km (vacío = el del envío). Es aproximada.
 - Panes sin costo no se restan y se avisa. Tarjeta "Lo que te deja cada pan" con la ganancia por pan.
 - Datos en `config/costos` (solo el dueño lo puede leer; ver `firestore.rules`).
   Código: `lib/logic/costs.dart` y `lib/ui/owner/costs_page.dart`.
+
+### Insumos y recetas
+
+En **Ventas → tarjeta "Tus insumos"** (o el ícono de arriba, o **Ajustes → Insumos, recetas y ganancia**).
+
+- **Inventario**: cuánto hay de cada insumo, qué hay que comprar y para cuánto alcanza.
+- **Recetario**: ingredientes y cantidades de cada pan por tanda, con su costo por pieza. "Otras recetas" son
+  de panes que no están en el catálogo.
+- **Compras**: al anotar una sube el inventario y cambia el precio del insumo, y con él el costo de cada pan.
+- Lo que hay **no se guarda**, se calcula: lo último que contaste + compras después de ese conteo − lo que
+  llevan los panes que ya salieron. Por eso cancelar, mover o corregir un pedido o una compra se arregla solo.
+- La app no registra cuándo se hornea, así que cada pan baja sus insumos **una sola vez, cuando sale**: pedido
+  entregado, o vendido o regalado en el mercadito. Lo pendiente se ve aparte ("lo que falta entregar"), y el pan
+  que se horneó y no salió se anota con "Anotar pan que no se vendió".
+- Al contar se dice hasta qué día ya está horneado, porque se hornea el día antes: ese pan no se vuelve a restar.
+- **Traer datos de mi hoja**: se pega un texto (JSON con `"panaderoso": "insumos-1"`) con insumos, compras y
+  recetas. Se puede repetir sin duplicar. Los datos reales del negocio no van en este repositorio, que es público.
+- Datos: `insumos`, `compras` y `mermas` (solo el dueño; ver `firestore.rules`) y las recetas en `config/costos`.
+  Hay que publicar las reglas: `firebase deploy --only firestore:rules`.
+- Código: `lib/logic/insumos.dart`, `inventory.dart`, `insumos_import.dart`, `units.dart` y
+  `lib/ui/owner/supplies_page.dart`, `purchases_page.dart`, `supply_*.dart`, `waste_sheet.dart`.
 
 ## Costo de envío
 

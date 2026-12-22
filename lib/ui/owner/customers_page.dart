@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -36,9 +35,6 @@ String shortDayChip(String date, DateTime now) {
   const days = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   return '${days[d.weekday - 1]} ${d.day}';
 }
-
-/// "15 nov".
-String shortDate(String date) => DateFormat('d MMM', 'es_MX').format(parseDateKey(date)).replaceAll('.', '');
 
 Future<void> _openWhatsApp(BuildContext context, String phone, String text) async {
   final ok = await launchUrl(whatsAppUrl(phone, text), mode: LaunchMode.externalApplication)
