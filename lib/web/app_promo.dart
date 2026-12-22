@@ -42,7 +42,7 @@ class AppPromo extends StatelessWidget {
     child: switch (kind) {
       AppPromoKind.android => const _Offer(
         icon: Icons.phone_android_rounded,
-        title: 'Descarga la app',
+        title: 'Baja la app',
         text: 'Gratis y con avisos de tu pedido.',
         action: _PlayButton(),
       ),
@@ -148,12 +148,44 @@ class _PlayButton extends StatelessWidget {
     }
   }
 
+  /// La insignia oficial de Google, sin cambiarle nada (así lo piden sus reglas). Vive en
+  /// web/ y no en assets/: una imagen nueva en assets obligaría a sacar una APK nueva.
+  static const _badge = 'insignias/google-play.png';
+
   @override
-  Widget build(BuildContext context) => FilledButton.icon(
-    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14)),
-    onPressed: () => _open(context),
-    icon: const Icon(Icons.shop_rounded, size: 20),
-    label: const Text('Google Play', maxLines: 1, softWrap: false),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    link: true,
+    label: 'Descargar en Google Play',
+    excludeSemantics: true,
+    onTap: () => _open(context),
+    child: Center(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Pressable(
+          onTap: () => _open(context),
+          // El archivo trae un margen transparente arriba y abajo; "cover" lo recorta.
+          child: SizedBox(
+            width: 148,
+            height: 44,
+            child: Image.network(
+              _badge,
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.medium,
+              // Si no carga, un botón con el nombre.
+              errorBuilder: (_, _, _) => Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: Pan.cacao, borderRadius: BorderRadius.circular(8)),
+                child: const Text(
+                  'Google Play',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }
 

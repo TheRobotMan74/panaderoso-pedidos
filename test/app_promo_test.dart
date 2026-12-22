@@ -55,8 +55,8 @@ void main() {
 
   testWidgets('Android: Google Play, y el botón de entrar sigue a la vista', (tester) async {
     await pump(tester, promo: AppPromoKind.android);
-    expect(find.text('Descarga la app'), findsOneWidget);
-    expect(find.text('Google Play'), findsOneWidget);
+    expect(find.text('Baja la app'), findsOneWidget);
+    expect(find.bySemanticsLabel('Descargar en Google Play'), findsOneWidget);
     expect(find.text('Ver cómo'), findsNothing);
     expect(tester.getBottomLeft(find.text('Entrar')).dy, lessThan(780));
   });
@@ -68,7 +68,7 @@ void main() {
 
   testWidgets('iPhone: pasos para la pantalla de inicio, sin Google Play', (tester) async {
     await pump(tester, promo: AppPromoKind.iphone);
-    expect(find.text('Google Play'), findsNothing);
+    expect(find.bySemanticsLabel('Descargar en Google Play'), findsNothing);
     await tester.tap(find.text('Ver cómo'));
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
