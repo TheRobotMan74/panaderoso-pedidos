@@ -2,13 +2,18 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/repo.dart';
+import '../web/app_promo.dart';
 import 'password_field.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// Entrar o crear cuenta con correo y contraseña.
+///
+/// En la versión web también invita a tener la app en el celular ([AppPromo]).
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  /// Qué invitación mostrar. Null = la que toque según el aparato (en la app de Android, ninguna).
+  final AppPromoKind? promo;
+  const LoginPage({super.key, this.promo});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -17,6 +22,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final _email = TextEditingController();
   final _password = TextEditingController();
+  late final _promo = widget.promo ?? AppPromo.detect();
   bool _creating = false;
   bool _busy = false;
   bool _sendingReset = false;
@@ -92,14 +98,16 @@ class _LoginPageState extends State<LoginPage> {
           SafeArea(
             bottom: false,
             child: ReadableList(
-              padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + bottom),
+              padding: EdgeInsets.fromLTRB(24, _promo == null ? 24 : 14, 24, 24 + bottom),
               maxWidth: 480,
               builder: (context, pad) => ListView(
                 padding: pad,
                 children: [
-                  const SizedBox(height: 28),
-                  const Center(child: FloatingBear(size: 132)),
-                  const SizedBox(height: 22),
+                  // Con la invitación todo va más junto: así, en un iPhone, hasta "Crea tu cuenta"
+                  // se ve sin bajar.
+                  SizedBox(height: _promo == null ? 28 : 0),
+                  Center(child: FloatingBear(size: _promo == null ? 132 : 76)),
+                  SizedBox(height: _promo == null ? 22 : 12),
                   FadeSlideIn(
                     index: 1,
                     child: Text('Panaderoso',
@@ -112,7 +120,13 @@ class _LoginPageState extends State<LoginPage> {
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodyLarge!.copyWith(color: Pan.canela)),
                   ),
-                  const SizedBox(height: 32),
+                  if (_promo == null)
+                    const SizedBox(height: 32)
+                  else ...[
+                    const SizedBox(height: 16),
+                    FadeSlideIn(index: 3, child: AppPromo(kind: _promo)),
+                    const SizedBox(height: 6),
+                  ],
                   FadeSlideIn(
                     index: 3,
                     child: PanCard(
@@ -180,7 +194,7 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: _promo == null ? 14 : 0),
                   FadeSlideIn(
                     index: 4,
                     child: TextButton(

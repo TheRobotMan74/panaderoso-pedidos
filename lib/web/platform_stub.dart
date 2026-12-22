@@ -3,6 +3,8 @@ class WebPlatform {
   WebPlatform._();
 
   static bool get isIos => false;
+  static bool get isAndroid => false;
+  static bool get isInAppBrowser => false;
   static bool get isStandalone => true;
   static String get notificationPermission => 'unsupported';
   static bool get mapsReady => false;

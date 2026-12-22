@@ -145,6 +145,8 @@ también les llegan los avisos (iPhone con iOS 16.4 o más nuevo).
   ver dónde va el pedido y avisos). El panel del dueño sigue solo en Android.
 - La acción **Web** de GitHub (`.github/workflows/web.yml`) la arma y la publica sola cada vez que
   algo de la app entra a `main`. No hay que reinstalar nada: al abrirla ya trae lo más nuevo.
+- Antes de iniciar sesión, la pantalla de entrar invita a tener la app (`lib/web/app_promo.dart`): en Android
+  manda a Google Play, en iPhone enseña a agregarla a la pantalla de inicio y en la compu salen las dos.
 - Lo que solo es de la web vive en `lib/web/` y `web/`. En Android todo queda igual (cada cambio
   revisa `kIsWeb`).
 - Buscar dirección: en la web se usa OpenStreetMap (Nominatim), gratis y sin llave.
