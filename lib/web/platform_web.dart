@@ -16,6 +16,15 @@ class WebPlatform {
     return ua.contains('Macintosh') && web.window.navigator.maxTouchPoints > 1;
   }
 
+  /// Celular o tablet Android.
+  static bool get isAndroid => web.window.navigator.userAgent.contains('Android');
+
+  /// El navegador que traen adentro Instagram, Facebook, TikTok… Ahí el iPhone no deja
+  /// agregar la página a la pantalla de inicio: hay que abrirla en Safari.
+  static bool get isInAppBrowser =>
+      RegExp(r'Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|BytedanceWebview')
+          .hasMatch(web.window.navigator.userAgent);
+
   /// true cuando se abrió desde el ícono de la pantalla de inicio (no desde una pestaña).
   static bool get isStandalone {
     if (web.window.matchMedia('(display-mode: standalone)').matches) return true;
