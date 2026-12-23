@@ -5,6 +5,7 @@
 #       (parche de Shorebird) que les llega sola a los celulares, sin reinstalar nada.
 #     · Si cambió algo que un parche no puede llevar (plugins, permisos, Android, imágenes),
 #       arma una APK nueva y la publica en Releases. La app avisa "Hay una versión nueva".
+#     · Si subió el número de versión en pubspec.yaml (1.0.0 → 1.1.0), también arma APK nueva.
 #     · Si el cambio no toca la app (funciones, reglas, README), no publica nada.
 # - En main sin Shorebird: como antes, publica la APK en Releases en cada cambio.
 # Para forzar una APK nueva: Actions → APK → Run workflow → marcar "Armar APK nueva".
@@ -169,7 +170,11 @@ jobs:
           # La última APK armada con Shorebird trae su versión en las notas ("Shorebird: 1.0.0+25").
           base=$(gh release view --json body --jq .body 2>/dev/null | tr -d '\r' \
             | sed -n 's/^Shorebird: *\([^ ]*\).*$/\1/p' | head -1 || true)
-          if [ "$APK_NUEVA" = true ] || [ "$APP_NUEVA" = true ] || [ -z "$base" ]; then
+          # Una mejora no cambia el número de versión (1.0.0, 1.1.0…): si subió en pubspec.yaml,
+          # hace falta una APK nueva para que Google Play enseñe el número nuevo.
+          nombre=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
+          if [ "$APK_NUEVA" = true ] || [ "$APP_NUEVA" = true ] || [ -z "$base" ] \
+            || [ "$nombre" != "${base%%+*}" ]; then
             echo "modo=apk" >> "$GITHUB_OUTPUT"
           else
             echo "modo=mejora" >> "$GITHUB_OUTPUT"

@@ -16,7 +16,10 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+# El número que ven los clientes en Google Play es lo de antes del "+". Al subirlo, GitHub
+# arma una APK nueva al entrar a main (ver "Subir el número de versión" en README.md). Lo de
+# después del "+" no se cambia: lo pone GitHub.
+version: 1.1.0+1
 
 environment:
   sdk: ^3.14.0
