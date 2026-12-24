@@ -57,7 +57,7 @@ void main() {
 
     test('el Instagram es un usuario válido y su enlace es el del perfil', () {
       expect(instagramUser, matches(RegExp(r'^[a-z0-9._]{1,30}$')));
-      expect(instagramUrl.toString(), 'https://www.instagram.com/$instagramUser/');
+      expect(instagramUrl.toString(), 'https://www.instagram.com/panpanaderoso7/');
     });
 
     testWidgets('tocar el Instagram abre el perfil', (tester) async {

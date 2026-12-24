@@ -9,7 +9,7 @@ import 'widgets.dart';
 /// El Instagram de Panaderoso, sin la @. Va fijo aquí y no en Ajustes porque también sale
 /// en la pantalla de entrar, y ahí todavía no se puede leer la configuración (las reglas
 /// piden tener cuenta).
-const instagramUser = 'PENDIENTE';
+const instagramUser = 'panpanaderoso7';
 
 /// El perfil. Con la app de Instagram instalada se abre ahí; si no, en el navegador.
 final instagramUrl = Uri.https('www.instagram.com', '/$instagramUser/');
