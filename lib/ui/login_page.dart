@@ -3,13 +3,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/repo.dart';
 import '../web/app_promo.dart';
+import 'instagram.dart';
 import 'password_field.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// Entrar o crear cuenta con correo y contraseña.
 ///
-/// En la versión web también invita a tener la app en el celular ([AppPromo]).
+/// En la versión web también invita a tener la app en el celular ([AppPromo]). Hasta abajo
+/// va el Instagram, para quien todavía no tiene cuenta.
 class LoginPage extends StatefulWidget {
   /// Qué invitación mostrar. Null = la que toque según el aparato (en la app de Android, ninguna).
   final AppPromoKind? promo;
@@ -91,6 +93,9 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottom = MediaQuery.paddingOf(context).bottom;
+    // Pantalla bajita con la invitación (un iPhone en Safari, con sus barras): todo un poco
+    // más junto, para que el Instagram se vea sin bajar.
+    final short = _promo != null && MediaQuery.sizeOf(context).height < 700;
     return Scaffold(
       body: Stack(
         children: [
@@ -98,16 +103,16 @@ class _LoginPageState extends State<LoginPage> {
           SafeArea(
             bottom: false,
             child: ReadableList(
-              padding: EdgeInsets.fromLTRB(24, _promo == null ? 24 : 14, 24, 24 + bottom),
+              padding: EdgeInsets.fromLTRB(24, _promo == null ? 24 : (short ? 8 : 14), 24, (short ? 10 : 24) + bottom),
               maxWidth: 480,
               builder: (context, pad) => ListView(
                 padding: pad,
                 children: [
                   // Con la invitación todo va más junto: así, en un iPhone, hasta "Crea tu cuenta"
-                  // se ve sin bajar.
+                  // y el Instagram se ven sin bajar.
                   SizedBox(height: _promo == null ? 28 : 0),
-                  Center(child: FloatingBear(size: _promo == null ? 132 : 76)),
-                  SizedBox(height: _promo == null ? 22 : 12),
+                  Center(child: FloatingBear(size: _promo == null ? 132 : (short ? 60 : 76))),
+                  SizedBox(height: _promo == null ? 22 : (short ? 6 : 12)),
                   FadeSlideIn(
                     index: 1,
                     child: Text('Panaderoso',
@@ -123,14 +128,16 @@ class _LoginPageState extends State<LoginPage> {
                   if (_promo == null)
                     const SizedBox(height: 32)
                   else ...[
-                    const SizedBox(height: 16),
+                    SizedBox(height: short ? 10 : 16),
                     FadeSlideIn(index: 3, child: AppPromo(kind: _promo)),
-                    const SizedBox(height: 6),
+                    SizedBox(height: short ? 2 : 6),
                   ],
                   FadeSlideIn(
                     index: 3,
                     child: PanCard(
-                      padding: const EdgeInsets.fromLTRB(18, 20, 18, 12),
+                      padding: short
+                          ? const EdgeInsets.fromLTRB(18, 14, 18, 4)
+                          : const EdgeInsets.fromLTRB(18, 20, 18, 12),
                       child: AnimatedSize(
                         duration: Motion.of(context, Motion.medio),
                         curve: Motion.curva,
@@ -142,7 +149,7 @@ class _LoginPageState extends State<LoginPage> {
                               _creating ? 'Crea tu cuenta' : '¡Qué gusto verte!',
                               style: theme.textTheme.titleLarge,
                             ),
-                            const SizedBox(height: 16),
+                            SizedBox(height: short ? 10 : 16),
                             TextField(
                               controller: _email,
                               keyboardType: TextInputType.emailAddress,
@@ -207,6 +214,8 @@ class _LoginPageState extends State<LoginPage> {
                       child: Text(_creating ? 'Ya tengo cuenta, entrar' : '¿Primera vez? Crea tu cuenta'),
                     ),
                   ),
+                  SizedBox(height: _promo == null ? 8 : (short ? 0 : 6)),
+                  const FadeSlideIn(index: 5, child: InstagramPill()),
                 ],
               ),
             ),

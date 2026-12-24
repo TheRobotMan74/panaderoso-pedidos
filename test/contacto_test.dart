@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:panaderoso_pedidos/models.dart';
 import 'package:panaderoso_pedidos/ui/customer/contact_card.dart';
 import 'package:panaderoso_pedidos/ui/format.dart';
+import 'package:panaderoso_pedidos/ui/instagram.dart';
 import 'package:panaderoso_pedidos/ui/theme.dart';
 
 Widget _app(Widget child, {double width = 360}) => MaterialApp(
@@ -49,9 +50,28 @@ void main() {
         expect(find.text('81 2933 2077'), findsOneWidget);
         expect(find.text('WhatsApp'), findsOneWidget);
         expect(find.text('Llamar'), findsOneWidget);
+        expect(find.text('@$instagramUser'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
+
+    test('el Instagram es un usuario válido y su enlace es el del perfil', () {
+      expect(instagramUser, matches(RegExp(r'^[a-z0-9._]{1,30}$')));
+      expect(instagramUrl.toString(), 'https://www.instagram.com/panpanaderoso7/');
+    });
+
+    testWidgets('tocar el Instagram abre el perfil', (tester) async {
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/url_launcher'), (call) async {
+        if (call.method == 'launch') opened.add((call.arguments as Map)['url'] as String);
+        return true;
+      });
+      await tester.pumpWidget(_app(const ContactCardView(name: 'Alfonso Núñez', phone: '8129332077')));
+      await tester.tap(find.text('@$instagramUser'));
+      await tester.pumpAndSettle();
+      expect(opened, ['https://www.instagram.com/$instagramUser/']);
+    });
 
     testWidgets('tocar el número lo copia', (tester) async {
       String? copied;

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models.dart';
 import '../../services/repo.dart';
 import '../format.dart';
+import '../instagram.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../chat/chat_page.dart' show openCustomerChat;
@@ -34,8 +35,8 @@ String initialsOf(String name) {
 }
 
 /// Al final del menú de los clientes: con quién hablar, con su número y los botones
-/// de mandar mensaje (chat de la app), WhatsApp y Llamar. El nombre y el número
-/// salen de Ajustes → Contacto.
+/// de mandar mensaje (chat de la app), WhatsApp y Llamar, y abajo el Instagram. El
+/// nombre y el número salen de Ajustes → Contacto.
 class ContactCard extends StatelessWidget {
   /// El cliente (para abrir su chat). Null = sin botón de mensaje.
   final String? uid;
@@ -180,48 +181,60 @@ class ContactCardView extends StatelessWidget {
       label: const Text('Llamar', maxLines: 1, softWrap: false),
     );
 
-    return PanCard(
-      margin: const EdgeInsets.only(bottom: 6),
-      child: LayoutBuilder(builder: (context, c) {
-        // Pantalla ancha (tablet, plegable abierto, compu): todo en un renglón y
-        // cada botón mide lo que su texto.
-        if (c.maxWidth >= (chat == null ? anchoEnUnRenglon : anchoEnUnRenglonConChat)) {
-          return Row(
-            children: [
-              Expanded(child: who),
-              const SizedBox(width: 16),
-              if (chat != null) ...[chat, const SizedBox(width: 10)],
-              whatsApp,
-              const SizedBox(width: 10),
-              call,
-            ],
-          );
-        }
-        // Celular: los dos botones se reparten el ancho; en uno muy angosto van
-        // uno abajo del otro para que "WhatsApp" no se corte.
-        final narrow = c.maxWidth < anchoBotonesJuntos;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final contact = LayoutBuilder(builder: (context, c) {
+      // Pantalla ancha (tablet, plegable abierto, compu): todo en un renglón y
+      // cada botón mide lo que su texto.
+      if (c.maxWidth >= (chat == null ? anchoEnUnRenglon : anchoEnUnRenglonConChat)) {
+        return Row(
           children: [
-            who,
-            const SizedBox(height: 14),
-            // El chat de la app va primero y a todo lo ancho: es lo más fácil.
-            if (chat != null) ...[chat, const SizedBox(height: 8)],
-            if (narrow) ...[
-              whatsApp,
-              const SizedBox(height: 8),
-              call,
-            ] else
-              Row(
-                children: [
-                  Expanded(child: whatsApp),
-                  const SizedBox(width: 10),
-                  Expanded(child: call),
-                ],
-              ),
+            Expanded(child: who),
+            const SizedBox(width: 16),
+            if (chat != null) ...[chat, const SizedBox(width: 10)],
+            whatsApp,
+            const SizedBox(width: 10),
+            call,
           ],
         );
-      }),
+      }
+      // Celular: los dos botones se reparten el ancho; en uno muy angosto van
+      // uno abajo del otro para que "WhatsApp" no se corte.
+      final narrow = c.maxWidth < anchoBotonesJuntos;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          who,
+          const SizedBox(height: 14),
+          // El chat de la app va primero y a todo lo ancho: es lo más fácil.
+          if (chat != null) ...[chat, const SizedBox(height: 8)],
+          if (narrow) ...[
+            whatsApp,
+            const SizedBox(height: 8),
+            call,
+          ] else
+            Row(
+              children: [
+                Expanded(child: whatsApp),
+                const SizedBox(width: 10),
+                Expanded(child: call),
+              ],
+            ),
+        ],
+      );
+    });
+
+    return PanCard(
+      margin: const EdgeInsets.only(bottom: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          contact,
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Divider(height: 1),
+          ),
+          const InstagramRow(),
+        ],
+      ),
     );
   }
 }
