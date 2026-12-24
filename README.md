@@ -42,6 +42,20 @@ Plan gratis de Shorebird: 5,000 instalaciones de mejoras al mes (cada celular qu
 Si se pasa, las mejoras dejan de llegar hasta el mes siguiente; no cobran extra. La API key vence al año: hay que
 crear otra y reemplazar el secreto.
 
+### Subir el número de versión (1.0.0 → 1.1.0)
+
+Es el número que enseña Google Play. Las mejoras no lo cambian; solo cambia con una APK nueva:
+
+1. En `pubspec.yaml`, sube `version:` (deja el `+1`; ese lo pone GitHub). El último número es para arreglos
+   (1.1.1), el de en medio para funciones nuevas (1.2.0) y el primero para un cambio muy grande (2.0.0).
+2. Al entrar a `main`, GitHub arma la APK nueva y su paquete para Google Play
+   (**Actions → APK →** la corrida **→ Artifacts → panaderoso-google-play-vN**).
+3. Sube el `panaderoso.aab` en Play Console → **Producción → Crear versión nueva**.
+
+Quien tenga la APK de GitHub tiene que bajar la nueva para poder pedir (ver abajo), y las mejoras siguientes
+solo les llegan a los de Google Play cuando ya tienen la versión nueva. Por eso conviene hacerlo de vez en
+cuando, con varias novedades juntas, y no en cada cambio.
+
 ### Para pedir hay que tener la versión más nueva
 
 Cada mejora, APK o versión web lleva un sello (la hora del cambio; `lib/services/app_code.dart`, lo pone GitHub
