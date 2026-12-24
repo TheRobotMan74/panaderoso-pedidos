@@ -295,7 +295,10 @@ void main() {
       testWidgets('contacto con "Mandar mensaje" a ${width.toInt()} de ancho', (tester) async {
         var taps = 0;
         await tester.pumpWidget(_app(
-          ContactCardView(name: 'Alfonso Núñez', phone: '8129332077', onChat: () => taps++),
+          // Como en el menú: dentro de una lista que se desliza.
+          SingleChildScrollView(
+            child: ContactCardView(name: 'Alfonso Núñez', phone: '8129332077', onChat: () => taps++),
+          ),
           width: width,
           height: 400,
         ));

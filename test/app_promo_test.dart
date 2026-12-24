@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:panaderoso_pedidos/ui/instagram.dart';
 import 'package:panaderoso_pedidos/ui/login_page.dart';
 import 'package:panaderoso_pedidos/ui/theme.dart';
 import 'package:panaderoso_pedidos/web/app_promo.dart';
@@ -51,6 +52,8 @@ void main() {
     await pump(tester);
     expect(find.byType(AppPromo), findsNothing);
     expect(find.text('Entrar'), findsOneWidget);
+    // El Instagram sí sale, y se ve sin bajar.
+    expect(tester.getBottomLeft(find.byType(InstagramPill)).dy, lessThan(780));
   });
 
   testWidgets('Android: Google Play, y el botón de entrar sigue a la vista', (tester) async {
@@ -61,9 +64,10 @@ void main() {
     expect(tester.getBottomLeft(find.text('Entrar')).dy, lessThan(780));
   });
 
-  testWidgets('iPhone en Safari: hasta "Crea tu cuenta" se ve sin bajar', (tester) async {
+  testWidgets('iPhone en Safari: hasta el Instagram se ve sin bajar', (tester) async {
     await pump(tester, promo: AppPromoKind.iphone, size: const Size(393, 659));
     expect(tester.getBottomLeft(find.text('¿Primera vez? Crea tu cuenta')).dy, lessThan(659));
+    expect(tester.getBottomLeft(find.byType(InstagramPill)).dy, lessThanOrEqualTo(659));
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iPhone: pasos para la pantalla de inicio, sin Google Play', (tester) async {
