@@ -243,6 +243,23 @@ En **Ventas → tarjeta "Tus insumos"** (o el ícono de arriba, o **Ajustes → 
 - Código: `lib/logic/insumos.dart`, `inventory.dart`, `insumos_import.dart`, `units.dart` y
   `lib/ui/owner/supplies_page.dart`, `purchases_page.dart`, `supply_*.dart`, `waste_sheet.dart`.
 
+## Dinero (gastos e ingresos, también personales)
+
+Panel → pestaña **Dinero**. Todo lo que entra y sale, de la panadería y personal, en un solo lugar.
+(Los **productos** se cambian desde **Ajustes → Tus productos**.)
+
+- **Anotar**: se escribe "gasolina 500" y se llena solo el monto, si entró o salió, de quién es y la categoría
+  (aprende de lo que ya se anotó). "Lo que más repites" se anota con un toque.
+- **Ticket con insumos**: cada insumo se guarda como compra (sube el inventario y cambia el precio) y lo que
+  sobra del total queda como gasto. Cada peso se guarda **una sola vez**: o es compra o es movimiento.
+- El pan cobrado entra solo: pedidos entregados y pagados, y ventas del mercadito. Lo entregado sin pagar sale
+  aparte como "Falta cobrar". Las compras anotadas en Insumos también salen aquí solas.
+- Todo / Panadería / Personal, por semana, mes o año, con "En qué se va" por categoría.
+- Es dinero que entró y salió; la ganancia por pan sigue en Ventas y no cambia con lo que se anota aquí.
+- Datos: `movimientos` (solo el dueño; ver `firestore.rules`). Hay que publicar las reglas:
+  `firebase deploy --only firestore:rules`. Los datos reales no van en este repositorio, que es público.
+- Código: `lib/logic/money.dart`, `lib/ui/owner/money_page.dart` y `money_editor.dart`.
+
 ## Costo de envío
 
 `lib/logic/shipping.dart`: km de ida × precio por km ($2.80, gasolina del Aveo) × porcentaje

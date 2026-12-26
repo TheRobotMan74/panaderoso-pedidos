@@ -15,13 +15,14 @@ import 'delivery_banner.dart';
 import 'demand_page.dart';
 import 'feedback_page.dart';
 import 'customers_page.dart';
+import 'money_page.dart';
 import 'orders_page.dart';
-import 'products_page.dart';
 import 'send_message_page.dart';
 import 'settings_page.dart';
 import '../../services/push.dart';
 
-/// Pantallas del dueño: pedidos en vivo, demanda, calendario, productos y ajustes.
+/// Pantallas del dueño: pedidos en vivo, demanda, calendario, dinero y ajustes
+/// (los productos se cambian desde Ajustes).
 class OwnerHome extends StatefulWidget {
   final AppUser user;
   const OwnerHome({super.key, required this.user});
@@ -66,7 +67,7 @@ class _OwnerHomeState extends State<OwnerHome> {
     super.dispose();
   }
 
-  static const _titles = ['Pedidos', 'Demanda', 'Días de entrega', 'Productos', 'Ajustes'];
+  static const _titles = ['Pedidos', 'Demanda', 'Días de entrega', 'Dinero', 'Ajustes'];
 
   @override
   Widget build(BuildContext context) {
@@ -86,9 +87,9 @@ class _OwnerHomeState extends State<OwnerHome> {
         label: 'Días',
       ),
       (
-        icon: const Icon(Icons.bakery_dining_outlined),
-        selectedIcon: const Icon(Icons.bakery_dining),
-        label: 'Productos',
+        icon: const Icon(Icons.account_balance_wallet_outlined),
+        selectedIcon: const Icon(Icons.account_balance_wallet),
+        label: 'Dinero',
       ),
       (icon: const Icon(Icons.settings_outlined), selectedIcon: const Icon(Icons.settings), label: 'Ajustes'),
     ];
@@ -105,7 +106,7 @@ class _OwnerHomeState extends State<OwnerHome> {
               ),
             1 => const DemandPage(),
             2 => const CalendarPage(),
-            3 => const ProductsPage(),
+            3 => const MoneyPage(),
             _ => const SettingsPage(),
           },
         ),

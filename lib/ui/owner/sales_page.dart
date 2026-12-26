@@ -1104,7 +1104,7 @@ class _HBar extends StatelessWidget {
 }
 
 /// Un renglón con su barrita: texto a la izquierda, número a la derecha.
-class _BarRow extends StatelessWidget {
+class BarRow extends StatelessWidget {
   final Widget leading;
   final String title;
   final String? subtitle;
@@ -1112,7 +1112,8 @@ class _BarRow extends StatelessWidget {
   final String? valueNote;
   final double fraction;
   final Color color;
-  const _BarRow({
+  const BarRow({
+    super.key,
     required this.leading,
     required this.title,
     this.subtitle,
@@ -1269,7 +1270,7 @@ class _ProductsCard extends StatelessWidget {
         if (p.gifts > 0) '🎁 ${p.gifts} de regalo',
       ].join(' · ');
       final unit = p.extra ? _plural(p.pieces, 'vendido', 'vendidos') : _plural(p.pieces, 'pieza', 'piezas');
-      return _BarRow(
+      return BarRow(
         leading: Text(productArt(p.name).$1, style: const TextStyle(fontSize: 20)),
         title: p.name,
         value: unit,
@@ -1334,7 +1335,7 @@ class _WeekdaysCard extends StatelessWidget {
         children: [
           const _CardTitle('Tus días más fuertes', subtitle: 'Lo que vendes en promedio cada día que vendes'),
           for (final w in days)
-            _BarRow(
+            BarRow(
               leading: w == top ? const Text('⭐', style: TextStyle(fontSize: 18)) : const SizedBox(),
               title: capitalize(_weekdayNames[w.weekday - 1]),
               value: money(w.average),
@@ -1363,7 +1364,7 @@ class _HoursCard extends StatelessWidget {
         children: [
           const _CardTitle('Horarios más pedidos', subtitle: 'Pedidos entregados, por hora'),
           for (final h in hours)
-            _BarRow(
+            BarRow(
               leading: Text(h == topHour ? '⭐' : '⏰', style: const TextStyle(fontSize: 18)),
               title: '${clockLabel(h.hour * 60)} a ${clockLabel((h.hour + 1) * 60)}',
               value: _plural(h.pieces, 'pieza', 'piezas'),
@@ -1795,7 +1796,7 @@ class ProductProfitCard extends StatelessWidget {
             subtitle: 'Lo cobrado menos sus insumos (también los de las piezas regaladas)',
           ),
           for (final p in known)
-            _BarRow(
+            BarRow(
               leading: Text(productArt(p.name).$1, style: const TextStyle(fontSize: 20)),
               title: p.name,
               value: money(p.profit),
