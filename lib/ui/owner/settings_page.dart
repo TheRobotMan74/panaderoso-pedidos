@@ -15,6 +15,7 @@ import '../update_watcher.dart';
 import '../widgets.dart';
 import 'flavors_editor.dart';
 import 'pickup_points_settings.dart';
+import 'products_page.dart' show openProducts;
 import 'supplies_page.dart' show openSupplies;
 
 /// Datos para transferencias y reglas de envío.
@@ -239,6 +240,8 @@ class _SettingsFormState extends State<_SettingsForm> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
+        const ProductsCard(),
+        const SizedBox(height: 14),
         const SectionTitle('Datos para transferencia', padding: EdgeInsets.fromLTRB(4, 4, 4, 10)),
         TextField(
           controller: _holder,
@@ -785,6 +788,35 @@ class DeliveryZoneSummary extends StatelessWidget {
                 ],
               ],
             ),
+    );
+  }
+}
+
+/// Hasta arriba de Ajustes: tus productos (antes tenían su pestaña abajo).
+class ProductsCard extends StatelessWidget {
+  const ProductsCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PanCard(
+      onTap: () => openProducts(context),
+      child: Row(
+        children: [
+          const Text('🥐', style: TextStyle(fontSize: 26)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Tus productos', style: theme.textTheme.titleMedium),
+                Text('Precios, fotos, agotados y panes nuevos', style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: Pan.canela),
+        ],
+      ),
     );
   }
 }

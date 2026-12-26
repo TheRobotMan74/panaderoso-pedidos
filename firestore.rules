@@ -105,6 +105,12 @@ service cloud.firestore {
       allow read, write: if isOwner();
     }
 
+    // Dinero: gastos e ingresos que anota el dueño, también los personales.
+    // Nadie más los ve, ni la tablet del mercadito.
+    match /movimientos/{id} {
+      allow read, write: if isOwner();
+    }
+
     // Ubicación en vivo del repartidor. Solo la ven los clientes con pedido ese día
     // (y no los que bloqueaste).
     match /tracking/{doc} {

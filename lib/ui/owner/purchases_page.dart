@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../logic/costs.dart';
 import '../../logic/insumos.dart';
+import '../../logic/money.dart' show TicketLine;
 import '../../logic/schedule.dart';
 import '../../services/repo.dart';
 import '../format.dart';
@@ -34,11 +35,36 @@ Future<void> showPurchaseEditor(
   (_) => PurchaseEditor(book: book, costs: costs, supply: supply, current: current, now: DateTime.now()),
 );
 
+/// La misma hoja, pero para un insumo que viene en un ticket (ver money_editor.dart):
+/// no guarda nada, regresa la compra para guardarla junto con lo demás. [total] es lo
+/// que falta repartir del ticket.
+Future<TicketLine?> showTicketLineEditor(
+  BuildContext context, {
+  required SupplyBook book,
+  required CostBook costs,
+  Supply? supply,
+  double? total,
+}) => showPanSheet<TicketLine>(
+  context,
+  (_) => PurchaseEditor(
+    book: book,
+    costs: costs,
+    supply: supply,
+    ticket: true,
+    total: total,
+    now: DateTime.now(),
+  ),
+);
+
 class PurchaseEditor extends StatefulWidget {
   final SupplyBook book;
   final CostBook costs;
   final Supply? supply;
   final Purchase? current;
+
+  /// Es un insumo de un ticket: sin fecha ni tienda (las pone el ticket).
+  final bool ticket;
+  final double? total;
   final DateTime now;
   const PurchaseEditor({
     super.key,
@@ -46,6 +72,8 @@ class PurchaseEditor extends StatefulWidget {
     required this.costs,
     this.supply,
     this.current,
+    this.ticket = false,
+    this.total,
     required this.now,
   });
 
@@ -83,6 +111,7 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
     } else {
       _packs.text = '1';
       if (widget.supply != null) _choose(widget.supply!);
+      if (widget.total case final t? when t > 0) _paid.text = t.toStringAsFixed(2);
     }
     for (final t in [_packs, _size, _paid, _before]) {
       t.addListener(() => setState(() {}));
@@ -155,7 +184,10 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
     final v = _value;
     if (v == null) return;
     final at = widget.current?.at ?? DateTime.now().millisecondsSinceEpoch;
-    final p = Purchase.fromMap(widget.current?.id ?? Repo.instance.newPurchaseId(), {...v.toMap(), 'at': at});
+    final p = Purchase.fromMap(widget.current?.id ?? (widget.ticket ? '' : Repo.instance.newPurchaseId()), {
+      ...v.toMap(),
+      'at': at,
+    });
     final before = !_askBefore
         ? null
         : StockCount(
@@ -164,6 +196,11 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
             at: at - 1,
             bakedThrough: _date,
           );
+    if (widget.ticket) {
+      HapticFeedback.selectionClick();
+      Navigator.pop(context, TicketLine(supply: _supply!, purchase: p, before: before));
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     // Sin await: en la tienda puede no haber señal; se guarda y se sube después.
     unawaited(
@@ -226,7 +263,11 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
     return SheetBody(
       children: [
         Text(
-          widget.current == null ? 'Anotar compra' : 'Corregir compra',
+          widget.ticket
+              ? 'Insumo del ticket'
+              : widget.current == null
+              ? 'Anotar compra'
+              : 'Corregir compra',
           style: theme.textTheme.headlineSmall,
         ),
         const SizedBox(height: 14),
@@ -248,21 +289,22 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
                   ),
           ),
         ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          children: [
-            chip('Hoy', _date == today, () {
-              _date = today;
-              _calendar = false;
-            }),
-            chip('Ayer', _date == yesterday, () {
-              _date = yesterday;
-              _calendar = false;
-            }),
-            chip(other ? capitalize(dayLabel(_date)) : 'Otro día', other, () => _calendar = !_calendar),
-          ],
-        ),
+        if (!widget.ticket) const SizedBox(height: 10),
+        if (!widget.ticket)
+          Wrap(
+            spacing: 8,
+            children: [
+              chip('Hoy', _date == today, () {
+                _date = today;
+                _calendar = false;
+              }),
+              chip('Ayer', _date == yesterday, () {
+                _date = yesterday;
+                _calendar = false;
+              }),
+              chip(other ? capitalize(dayLabel(_date)) : 'Otro día', other, () => _calendar = !_calendar),
+            ],
+          ),
         if (_calendar)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -366,13 +408,14 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        TextField(
-          controller: _store,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(labelText: 'Tienda (opcional)', hintText: 'Costco'),
-        ),
-        if (_book.stores.isNotEmpty)
+        if (!widget.ticket) const SizedBox(height: 12),
+        if (!widget.ticket)
+          TextField(
+            controller: _store,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Tienda (opcional)', hintText: 'Costco'),
+          ),
+        if (!widget.ticket && _book.stores.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Wrap(
@@ -386,16 +429,21 @@ class _PurchaseEditorState extends State<PurchaseEditor> {
         const SizedBox(height: 14),
         SheetNote(_summary()),
         const SizedBox(height: 16),
-        HoneyButton(label: 'Guardar', icon: Icons.check_rounded, onPressed: _value == null ? null : _save),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: widget.current == null
-              ? TextButton(
-                  onPressed: _value == null ? null : () => _save(another: true),
-                  child: const Text('Guardar y anotar otra'),
-                )
-              : TextButton(onPressed: _delete, child: const Text('Quitar esta compra')),
+        HoneyButton(
+          label: widget.ticket ? 'Agregar al ticket' : 'Guardar',
+          icon: Icons.check_rounded,
+          onPressed: _value == null ? null : _save,
         ),
+        if (!widget.ticket)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: widget.current == null
+                ? TextButton(
+                    onPressed: _value == null ? null : () => _save(another: true),
+                    child: const Text('Guardar y anotar otra'),
+                  )
+                : TextButton(onPressed: _delete, child: const Text('Quitar esta compra')),
+          ),
       ],
     );
   }

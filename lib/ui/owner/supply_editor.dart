@@ -34,6 +34,7 @@ const numberKeyboard = TextInputType.numberWithOptions(decimal: true);
 class NumberField extends StatefulWidget {
   final TextEditingController? controller;
   final InputDecoration decoration;
+  final TextStyle? style;
   final TextAlign textAlign;
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onChanged;
@@ -45,6 +46,7 @@ class NumberField extends StatefulWidget {
     super.key,
     required this.controller,
     this.decoration = denseField,
+    this.style,
     this.textAlign = TextAlign.start,
     this.textInputAction,
     this.onChanged,
@@ -81,6 +83,7 @@ class _NumberFieldState extends State<NumberField> {
     keyboardType: widget.whole ? TextInputType.number : numberKeyboard,
     inputFormatters: widget.whole ? wholeInput : numberInput,
     textInputAction: widget.textInputAction,
+    style: widget.style,
     textAlign: widget.textAlign,
     decoration: widget.decoration,
     onChanged: widget.onChanged,

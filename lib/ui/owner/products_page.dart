@@ -12,12 +12,17 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'flavors_editor.dart';
 
+/// Abre tus productos (desde Ajustes).
+Future<void> openProducts(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ProductsPage()));
+
 class ProductsPage extends StatelessWidget {
   const ProductsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(title: const Text('Productos')),
       body: StreamBuilder<List<Product>>(
         stream: Repo.instance.products(),
         builder: (context, snap) {

@@ -12,6 +12,7 @@ import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
 import '../logic/insumos.dart';
+import '../logic/money.dart';
 import '../logic/market.dart' show marketExtrasFrom, marketPricesFrom;
 import '../logic/pickup_points.dart' show upsertPickupPoint;
 import '../models.dart';
@@ -25,7 +26,8 @@ import 'updates.dart';
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
 /// saldos (saldo a favor de cada cliente; solo lo escribe el servidor),
 /// config/costos (lo que cuesta hacer cada pan y su receta, para la ganancia real; solo el dueño),
-/// insumos, compras y mermas (inventario de lo que se usa para hornear; solo el dueño).
+/// insumos, compras y mermas (inventario de lo que se usa para hornear; solo el dueño),
+/// movimientos (gastos e ingresos anotados a mano, también personales; solo el dueño).
 class Repo {
   Repo._();
   static final instance = Repo._();
@@ -474,6 +476,46 @@ class Repo {
   Future<void> addWaste(Waste w) => _waste.doc().set(w.toMap());
 
   Future<void> deleteWaste(String id) => _waste.doc(id).delete();
+
+  // ---------- Dinero (gastos e ingresos anotados a mano) ----------
+  // Solo los lee y escribe el dueño (firestore.rules). Ver logic/money.dart.
+
+  CollectionReference<Map<String, dynamic>> get _movements => _db.collection('movimientos');
+
+  Stream<List<Movement>> movements() =>
+      _movements.snapshots().map((s) => [for (final d in s.docs) Movement.fromMap(d.id, d.data())]);
+
+  String newMovementId() => _movements.doc().id;
+
+  Future<void> saveMovement(Movement m) => _movements.doc(m.id).set(m.toMap());
+
+  Future<void> deleteMovement(String id) => _movements.doc(id).delete();
+
+  /// Guarda un ticket completo: sus insumos (suben el inventario) y lo demás como
+  /// un movimiento. Todo junto o nada, para que no quede a medias. [replaces] es un
+  /// movimiento que ya existía y que quedó todo en insumos (se quita, para no contarlo doble).
+  Future<void> saveTicket({Movement? movement, List<TicketLine> lines = const [], String? replaces}) {
+    final batch = _db.batch();
+    if (movement != null) batch.set(_movements.doc(movement.id), movement.toMap());
+    if (replaces != null && replaces != movement?.id) batch.delete(_movements.doc(replaces));
+    for (final l in lines) {
+      batch.set(_purchases.doc(l.purchase.id), l.purchase.toMap());
+      if (l.before case final before?) {
+        batch.set(_supplies.doc(l.supply.id), {'conteo': before.toMap()}, SetOptions(merge: true));
+      }
+    }
+    return batch.commit();
+  }
+
+  /// Deshace un ticket recién guardado. El conteo de lo que había se queda.
+  Future<void> deleteTicket({Movement? movement, List<TicketLine> lines = const []}) {
+    final batch = _db.batch();
+    if (movement != null) batch.delete(_movements.doc(movement.id));
+    for (final l in lines) {
+      batch.delete(_purchases.doc(l.purchase.id));
+    }
+    return batch.commit();
+  }
 
   /// Mete de un jalón lo que viene de la hoja: insumos nuevos, compras y recetas.
   Future<void> importSupplies({
