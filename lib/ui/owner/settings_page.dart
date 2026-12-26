@@ -25,7 +25,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<AppConfig>(
-      stream: Repo.instance.config(),
+      stream: Repo.instance.ownerConfig(),
       builder: (context, snap) {
         if (!snap.hasData) return const SkeletonList(count: 3);
         return _SettingsForm(initial: snap.data!);
@@ -524,7 +524,7 @@ class _SettingsFormState extends State<_SettingsForm> {
           title: const Text('Punto de salida'),
           subtitle: Text(_baseLat == null
               ? 'Marca tu casa o la panadería: de ahí empieza la ruta del día'
-              : 'Marcado en el mapa. La ruta del día empieza aquí.'),
+              : 'Marcado en el mapa. La ruta del día empieza aquí. El punto exacto solo lo ves tú.'),
           trailing: OutlinedButton(
             onPressed: _pickBase,
             child: Text(_baseLat == null ? 'Marcar' : 'Cambiar'),

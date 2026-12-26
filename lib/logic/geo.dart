@@ -11,6 +11,10 @@ double distanceMeters(double lat1, double lng1, double lat2, double lng2) {
   return 2 * earthRadius * math.asin(math.sqrt(a));
 }
 
+/// Punto aproximado (cuadros de más o menos 1 km) para lo que ven los clientes del
+/// punto de salida: alcanza para calcular el envío. El exacto solo lo usa el dueño.
+double approxCoord(double v) => (v * 100).roundToDouble() / 100;
+
 /// "350 m" o "2.4 km".
 String distanceLabel(double meters) => meters < 1000
     ? '${(meters / 10).round() * 10} m'

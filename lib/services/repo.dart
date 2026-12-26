@@ -11,6 +11,7 @@ import '../logic/account.dart' show VerifySend;
 import '../logic/costs.dart';
 import '../logic/credit.dart';
 import '../logic/day_requests.dart' show DayAnswer;
+import '../logic/geo.dart' show approxCoord;
 import '../logic/insumos.dart';
 import '../logic/money.dart';
 import '../logic/market.dart' show marketExtrasFrom, marketPricesFrom;
@@ -26,6 +27,7 @@ import 'updates.dart';
 /// chats (chat directo de cada cliente con el dueño, con sus mensajes adentro),
 /// saldos (saldo a favor de cada cliente; solo lo escribe el servidor),
 /// config/costos (lo que cuesta hacer cada pan y su receta, para la ganancia real; solo el dueño),
+/// config/salida (el punto de salida exacto; solo el dueño),
 /// insumos, compras y mermas (inventario de lo que se usa para hornear; solo el dueño),
 /// movimientos (gastos e ingresos anotados a mano, también personales; solo el dueño).
 class Repo {
@@ -392,14 +394,97 @@ class Repo {
       .snapshots()
       .map((s) => AppConfig.fromMap(s.data()));
 
-  /// Guarda el punto de salida del reparto sin tocar lo demás.
-  Future<void> saveBaseLocation(double lat, double lng) => _db
-      .collection('config')
-      .doc('app')
-      .set({'baseLat': lat, 'baseLng': lng}, SetOptions(merge: true));
+  /// Punto de salida exacto ({lat, lng}). Solo lo lee el dueño (firestore.rules); en
+  /// config/app, que leen todos, va uno aproximado para calcular el envío.
+  DocumentReference<Map<String, dynamic>> get _start => _db.collection('config').doc('salida');
 
-  Future<void> saveConfig(AppConfig c) =>
-      _db.collection('config').doc('app').set(c.toMap());
+  /// La configuración con el punto de salida exacto (ruta, gasolina, Ajustes).
+  /// Solo para las pantallas del dueño: a un cliente no lo dejan leerla.
+  Stream<AppConfig> ownerConfig() {
+    final app = _db.collection('config').doc('app');
+    late final StreamController<AppConfig> out;
+    StreamSubscription<Object?>? subApp, subStart;
+    DocumentSnapshot<Map<String, dynamic>>? a, s;
+    var startReady = false;
+    void emit() {
+      final doc = a;
+      if (doc == null || !startReady || out.isClosed) return;
+      out.add(AppConfig.fromMap(doc.data(), start: s?.data()));
+    }
+
+    // broadcast, como los snapshots de Firestore: una pantalla lo puede volver a escuchar.
+    out = StreamController<AppConfig>.broadcast(
+      onListen: () {
+        a = null;
+        s = null;
+        startReady = false;
+        _splitStart().catchError((Object e) => debugPrint('Punto de salida: $e'));
+        subApp = app.snapshots().listen((d) {
+          a = d;
+          emit();
+        }, onError: out.addError);
+        subStart = _start.snapshots().listen((d) {
+          s = d;
+          startReady = true;
+          emit();
+        }, onError: (Object _) {
+          // Sin el exacto se sigue con el aproximado.
+          startReady = true;
+          emit();
+        });
+      },
+      onCancel: () async {
+        await subApp?.cancel();
+        await subStart?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
+  static bool _startSplit = false;
+
+  /// Antes el punto de salida exacto se guardaba en config/app (y una versión vieja
+  /// del panel lo puede volver a poner ahí). Al abrir el dueño la app con internet,
+  /// se pasa a config/salida y en config/app queda el aproximado.
+  Future<void> _splitStart() async {
+    if (_startSplit) return;
+    _startSplit = true;
+    final app = _db.collection('config').doc('app');
+    try {
+      await _db.runTransaction((tx) async {
+        final data = (await tx.get(app)).data();
+        final lat = (data?['baseLat'] as num?)?.toDouble();
+        final lng = (data?['baseLng'] as num?)?.toDouble();
+        if (lat == null || lng == null) return;
+        if (lat == approxCoord(lat) && lng == approxCoord(lng)) return; // Ya está aproximado.
+        tx.set(_start, {'lat': lat, 'lng': lng});
+        tx.update(app, {'baseLat': approxCoord(lat), 'baseLng': approxCoord(lng)});
+      });
+    } catch (_) {
+      _startSplit = false; // Sin internet: se intenta la próxima vez.
+      rethrow;
+    }
+  }
+
+  /// Guarda el punto de salida del reparto sin tocar lo demás.
+  Future<void> saveBaseLocation(double lat, double lng) {
+    final batch = _db.batch()
+      ..set(_start, {'lat': lat, 'lng': lng})
+      ..set(_db.collection('config').doc('app'), {'baseLat': approxCoord(lat), 'baseLng': approxCoord(lng)},
+          SetOptions(merge: true));
+    return batch.commit();
+  }
+
+  /// Guarda Ajustes. El punto exacto casi siempre ya está en config/salida (se guarda
+  /// al marcarlo); aquí solo se vuelve a poner si [c] lo trae, nunca el aproximado.
+  Future<void> saveConfig(AppConfig c) {
+    final batch = _db.batch()..set(_db.collection('config').doc('app'), c.toMap());
+    final lat = c.baseLat, lng = c.baseLng;
+    if (lat != null && lng != null && (lat != approxCoord(lat) || lng != approxCoord(lng))) {
+      batch.set(_start, {'lat': lat, 'lng': lng});
+    }
+    return batch.commit();
+  }
 
   /// Prende o apaga "Pedir solo con la app al día" sin tocar lo demás.
   Future<void> saveForceUpdate(bool on) =>
