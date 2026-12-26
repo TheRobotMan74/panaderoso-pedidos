@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'logic/flavors.dart';
+import 'logic/geo.dart' show approxCoord;
 import 'logic/promos.dart';
 import 'logic/shipping.dart';
 
@@ -656,7 +657,9 @@ class AppConfig {
   /// A cuántos metros del domicilio se le avisa al cliente que ya va a llegar.
   final int nearAlertMeters;
 
-  /// Punto de salida del reparto (tu casa o la panadería), para ordenar la ruta.
+  /// Punto de salida del reparto (tu casa o la panadería). En lo del dueño
+  /// (Repo.ownerConfig) es el exacto, para ordenar la ruta; en lo del cliente es
+  /// uno aproximado, que es con el que se calcula el envío aquí y en el servidor.
   final double? baseLat;
   final double? baseLng;
 
@@ -693,7 +696,9 @@ class AppConfig {
     this.forceUpdate = true,
   });
 
-  factory AppConfig.fromMap(Map<String, dynamic>? m) => AppConfig(
+  /// [m] es config/app. [start] es config/salida (el punto de salida exacto, que
+  /// solo puede leer el dueño); sin él queda el aproximado de config/app.
+  factory AppConfig.fromMap(Map<String, dynamic>? m, {Map<String, dynamic>? start}) => AppConfig(
         bankName: m?['bankName'] as String? ?? '',
         clabe: m?['clabe'] as String? ?? '',
         accountHolder: m?['accountHolder'] as String? ?? '',
@@ -702,8 +707,8 @@ class AppConfig {
         shipping: ShippingRules.fromMap(
             m?['shipping'] == null ? null : Map<String, dynamic>.from(m!['shipping'] as Map)),
         nearAlertMeters: (m?['nearAlertMeters'] as num?)?.toInt() ?? 1000,
-        baseLat: (m?['baseLat'] as num?)?.toDouble(),
-        baseLng: (m?['baseLng'] as num?)?.toDouble(),
+        baseLat: ((start?['lat'] ?? m?['baseLat']) as num?)?.toDouble(),
+        baseLng: ((start?['lng'] ?? m?['baseLng']) as num?)?.toDouble(),
         routeReturn: m?['routeReturn'] as bool? ?? true,
         promos: PromoRules.fromMap(
             m?['promos'] == null ? null : Map<String, dynamic>.from(m!['promos'] as Map)),
@@ -712,6 +717,8 @@ class AppConfig {
         forceUpdate: m?['forzarActualizar'] as bool? ?? true,
       );
 
+  /// Lo que se guarda en config/app, que leen todas las cuentas: el punto de salida
+  /// va aproximado (el exacto se guarda aparte, ver Repo.saveConfig).
   Map<String, dynamic> toMap() => {
         'bankName': bankName,
         'clabe': clabe,
@@ -720,8 +727,8 @@ class AppConfig {
         'contactName': contactName,
         'shipping': shipping.toMap(),
         'nearAlertMeters': nearAlertMeters,
-        'baseLat': baseLat,
-        'baseLng': baseLng,
+        'baseLat': baseLat == null ? null : approxCoord(baseLat!),
+        'baseLng': baseLng == null ? null : approxCoord(baseLng!),
         'routeReturn': routeReturn,
         'promos': promos.toMap(),
         'etaSpeedKmh': etaSpeedKmh,

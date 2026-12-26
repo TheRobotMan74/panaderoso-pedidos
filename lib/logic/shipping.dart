@@ -265,6 +265,19 @@ class ShippingRules {
   /// ¿Hay alguna regla de distancia (máximo de km o pedido mínimo)?
   bool get hasLimits => maxKm != null || (minPiecesFromKm != null && minPieces > 1);
 
+  /// A domicilio, ¿falta marcar la casa en el mapa? Hace falta si se cobra envío o hay
+  /// zona de reparto. Igual que faltaMapa en functions/index.js.
+  bool needsPin({
+    required double? baseLat,
+    required double? baseLng,
+    required double? homeLat,
+    required double? homeLng,
+  }) =>
+      (enabled || hasLimits) &&
+      baseLat != null &&
+      baseLng != null &&
+      (homeLat == null || homeLng == null);
+
   /// Si un pedido a domicilio de [pieces] piezas (de las que cuentan, ver
   /// [countedPieces]) a [km] (de camino) no se puede hacer, por qué. null = sí se
   /// puede. [notCounted]: los panes del pedido que no cuentan, para decírselo.

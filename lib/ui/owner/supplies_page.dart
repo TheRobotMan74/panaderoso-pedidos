@@ -53,7 +53,7 @@ class _SuppliesPageState extends State<SuppliesPage> {
   final _repo = Repo.instance;
   late final Stream<List<Product>> _products = _repo.products();
   late final Stream<List<MarketExtra>> _extras = _repo.marketExtras().handleError((_) {});
-  late final Stream<AppConfig> _config = _repo.config().handleError((_) {});
+  late final Stream<AppConfig> _config = _repo.ownerConfig().handleError((_) {});
   late final Stream<List<Market>> _markets = _repo.recentMarkets(limit: 4).handleError((_) {});
 
   /// Solo se leen pedidos y ventas desde el conteo más viejo.

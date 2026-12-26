@@ -360,6 +360,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
             homeLat: dest != null ? dest.lat : u.lat,
             homeLng: dest != null ? dest.lng : u.lng,
           );
+    // Cuenta vieja sin su casa en el mapa: sin eso no se puede saber el envío.
+    final needsPin = pickup == null &&
+        !onlyPickupDays &&
+        cfg.shipping.needsPin(
+          baseLat: cfg.baseLat,
+          baseLng: cfg.baseLng,
+          homeLat: dest != null ? dest.lat : u.lat,
+          homeLng: dest != null ? dest.lng : u.lng,
+        );
     _km = cfg.shipping.enabled ? tripKm : null;
     // Para el envío solo cuentan algunos panes (normalmente chocolatín y croissants):
     // 2 chocolatines + 4 donas cuentan como 2 piezas.
@@ -372,7 +381,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final limit = tripKm == null || cart.isEmpty ? null : cfg.shipping.limitForItems(km: tripKm, items: cart.items);
     // La captura de la transferencia ya no es obligatoria para pedir: se puede subir
     // después desde Mis pedidos.
-    final canPlace = !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty && limit == null;
+    final canPlace =
+        !_busy && day != null && _slot != null && !cart.isEmpty && over.isEmpty && limit == null && !needsPin;
     final total = cart.subtotal + _fee;
     // Saldo a favor: se descuenta todo lo que alcance; si sobra, se queda para después.
     final credit = _creditFor(_fee);
@@ -419,6 +429,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
           '${limit.missing} pieza${limit.missing == 1 ? '' : 's'}.';
     } else if (limit is TooFar) {
       hint = 'Esta dirección queda fuera de la zona de reparto.';
+    } else if (needsPin) {
+      hint = 'Marca tu casa en el mapa: en "Entregar en", edita tu dirección.';
     } else if (_slot == null) {
       hint = 'Elige un horario.';
     }

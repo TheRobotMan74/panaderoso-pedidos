@@ -214,7 +214,7 @@ class _SalesPageState extends State<SalesPage> {
   late final Stream<List<BakeryOrder>> _orders = Repo.instance.allOrders();
   late final Stream<List<MarketSale>> _sales = Repo.instance.allMarketSales().handleError((_) {});
   late final Stream<List<Market>> _markets = Repo.instance.allMarkets().handleError((_) {});
-  late final Stream<AppConfig> _config = Repo.instance.config().handleError((_) {});
+  late final Stream<AppConfig> _config = Repo.instance.ownerConfig().handleError((_) {});
 
   void _setRange(SalesRange r) {
     if (r == _period.range) return;

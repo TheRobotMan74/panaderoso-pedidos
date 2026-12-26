@@ -1,5 +1,5 @@
 // Avisos automáticos de pedidos.
-// - Pedido nuevo → aviso al dueño (tema "dueno").
+// - Pedido nuevo → aviso al dueño (a los celulares de su cuenta, ver avisarDueno).
 // - Cambio de estado → aviso al cliente que hizo el pedido.
 // - Repartidor cerca → aviso al cliente (una sola vez por pedido).
 // - Mensaje del chat → aviso al dueño (si escribe un cliente) o al cliente (si contesta el dueño).
@@ -47,16 +47,10 @@ exports.avisoPedidoNuevo = onDocumentCreated('orders/{id}', async (event) => {
   // Los pedidos a mano los anota el mismo dueño: no hace falta avisarle.
   if (!o || o.manual === true) return;
   const piezas = (o.items || []).reduce((s, i) => s + (i.qty || 0), 0);
-  await getMessaging().send({
-    topic: 'dueno',
-    notification: {
-      title: `Pedido nuevo de ${o.customerName}`,
-      body: `${piezas} piezas para el ${String(o.deliveryDate).slice(0, 10)} a las ${o.slot}`
-        + `${o.puntoEntrega ? ` (${o.puntoEntrega})` : ''} · ${o.paymentMethod}`
-        + (o.saldoUsado > 0 ? ` · usó ${pesos(o.saldoUsado)} de saldo a favor` : ''),
-    },
-    android: { priority: 'high', notification: { sound: 'default' } },
-  });
+  await avisarDueno(`Pedido nuevo de ${o.customerName}`,
+    `${piezas} piezas para el ${String(o.deliveryDate).slice(0, 10)} a las ${o.slot}`
+      + `${o.puntoEntrega ? ` (${o.puntoEntrega})` : ''} · ${o.paymentMethod}`
+      + (o.saldoUsado > 0 ? ` · usó ${pesos(o.saldoUsado)} de saldo a favor` : ''));
 });
 
 exports.avisoCambioDeEstado = onDocumentUpdated('orders/{id}', async (event) => {
@@ -82,14 +76,8 @@ exports.avisoCapturaSubida = onDocumentUpdated('orders/{id}', async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
   if (!before || !after || before.paymentProofPath || typeof after.paymentProofPath !== 'string') return;
-  await getMessaging().send({
-    topic: 'dueno',
-    notification: {
-      title: `🧾 ${after.customerName} subió su captura`,
-      body: `De su pedido del ${String(after.deliveryDate).slice(0, 10)} a las ${after.slot}. Revísala en Pedidos.`,
-    },
-    android: { priority: 'high', notification: { sound: 'default' } },
-  });
+  await avisarDueno(`🧾 ${after.customerName} subió su captura`,
+    `De su pedido del ${String(after.deliveryDate).slice(0, 10)} a las ${after.slot}. Revísala en Pedidos.`);
 });
 
 // Cuando el dueño le pica "Empezar a repartir": avisa a TODOS los clientes con
@@ -329,6 +317,13 @@ async function avisarCliente(uid, title, body, extra = {}) {
   return llego;
 }
 
+// Aviso al dueño: a los celulares donde tiene abierta su cuenta (users con role "dueno").
+async function avisarDueno(title, body, extra = {}) {
+  const duenos = await getFirestore().collection('users').where('role', '==', 'dueno').get();
+  const llego = await Promise.all(duenos.docs.map((d) => avisarCliente(d.id, title, body, extra)));
+  if (!llego.some(Boolean)) logger.warn('el aviso al dueño no llegó a ningún celular', { cuentas: duenos.size });
+}
+
 // Distancia en metros, en línea recta (haversine). Igual que lib/logic/geo.dart.
 // Piezas que cuentan para el envío (el % que paga, el envío gratis, el pedido mínimo
 // lejos y el descuento de pedido grande). Igual que ShippingRules.countedPieces en
@@ -438,6 +433,18 @@ function limiteEnvio(config, lat, lng, piezas, sinContar = []) {
       : `Tu dirección queda a ≈ ${kmTexto(km)}. Desde ${kmTexto(desde)}, el pedido mínimo es de ${minimo} piezas. ${te}`;
   }
   return null;
+}
+
+// A domicilio, ¿hace falta la casa en el mapa? Sí, si se cobra envío por distancia o
+// hay zona de reparto. Regresa el mensaje para el cliente si falta, o null.
+function faltaMapa(config, lat, lng) {
+  const r = config.shipping || {};
+  if (lat !== null && lng !== null) return null;
+  if (typeof config.baseLat !== 'number' || typeof config.baseLng !== 'number') return null;
+  const conZona = (typeof r.maxKm === 'number' && r.maxKm > 0)
+    || (typeof r.minPiecesFromKm === 'number' && typeof r.minPieces === 'number' && r.minPieces > 1);
+  if (r.enabled !== true && !conZona) return null;
+  return 'Falta marcar tu casa en el mapa. En "Entregar en" edita tu dirección, márcala y vuelve a pedir.';
 }
 
 function distanciaMetros(lat1, lng1, lat2, lng2) {
@@ -887,7 +894,8 @@ async function crearPedido(uid, d, opts = {}) {
     // Muy lejos o muy poquito para lo lejos que está (Ajustes → Envío). La app ya
     // se lo enseña antes de pedir; esto es por si trae una versión vieja.
     const fueraDeZona = punto ? null
-      : limiteEnvio(config, lat, lng, paraEnvio, nombresQueNoCuentan(config, items));
+      : faltaMapa(config, lat, lng)
+        || limiteEnvio(config, lat, lng, paraEnvio, nombresQueNoCuentan(config, items));
     if (fueraDeZona) throw new HttpsError('failed-precondition', fueraDeZona);
     const shippingFee = punto ? 0 : costoEnvio(config, lat, lng, paraEnvio);
     // Lo que el cliente vio en su pantalla. Si no es lo mismo (por ejemplo, cambiaste
@@ -1188,11 +1196,7 @@ exports.cambiarDireccion = onCall({ enforceAppCheck: EXIGIR_APP_CHECK }, async (
   });
 
   if (aviso) {
-    await getMessaging().send({
-      topic: 'dueno',
-      notification: aviso,
-      android: { priority: 'high', notification: { sound: 'default' } },
-    }).catch((e) => logger.warn('aviso cambio de direccion', e));
+    await avisarDueno(aviso.title, aviso.body).catch((e) => logger.warn('aviso cambio de direccion', e));
   }
   return { shippingFee };
 });
@@ -1823,12 +1827,8 @@ exports.avisoMensajeChat = onDocumentCreated('chats/{uid}/messages/{id}', async 
     const quien = String(config.contactName || '').trim() || 'Panaderoso';
     await avisarCliente(uid, `💬 ${quien}`, cuerpo, { data: { tipo: 'chat', chat: uid }, tag: 'chat' });
   } else {
-    await getMessaging().send({
-      topic: 'dueno',
-      notification: { title: `💬 ${nombre}`, body: cuerpo },
-      data: { tipo: 'chat', chat: uid },
-      android: { priority: 'high', notification: { sound: 'default', tag: `chat-${uid}` } },
-    }).catch((e) => logger.warn('aviso de chat al dueño', e));
+    await avisarDueno(`💬 ${nombre}`, cuerpo, { data: { tipo: 'chat', chat: uid }, tag: `chat-${uid}` })
+      .catch((e) => logger.warn('aviso de chat al dueño', e));
   }
 });
 

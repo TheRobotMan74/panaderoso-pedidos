@@ -57,6 +57,8 @@ class _OrdersPageState extends State<OrdersPage> {
   late final Stream<List<DeliveryDay>> _days =
       Repo.instance.deliveryDays(fromDate: dateKey(DateTime.now()));
 
+  late final Stream<AppConfig> _config = Repo.instance.ownerConfig();
+
   /// Clientes con las notificaciones apagadas (no les llegan los avisos).
   Set<String> _noPush = const {};
   StreamSubscription<Set<String>>? _noPushSub;
@@ -92,7 +94,7 @@ class _OrdersPageState extends State<OrdersPage> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<AppConfig>(
-      stream: Repo.instance.config(),
+      stream: _config,
       builder: (context, cfgSnap) => StreamBuilder<List<DeliveryDay>>(
         stream: _days,
         builder: (context, daysSnap) => _orders(

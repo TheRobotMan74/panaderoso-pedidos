@@ -115,7 +115,7 @@ class DeliveryTracker extends ChangeNotifier {
     ).listen(_onPosition, onError: (_) {});
 
     // Si se entregan o cancelan pedidos, se actualiza quién puede ver el mapa.
-    _config = Repo.instance.config().listen((c) {
+    _config = Repo.instance.ownerConfig().listen((c) {
       _cfg = c;
       _updateAhead();
     }, onError: (_) {});
