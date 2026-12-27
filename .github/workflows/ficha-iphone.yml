@@ -1,7 +1,8 @@
 # Llena la ficha de Panaderoso en la App Store (textos, fotos, edad, precio, notas para los
 # revisores) con lo que hay en tienda/iphone.
 # - A mano (Actions -> Ficha de la App Store -> Run workflow): la sube a App Store Connect como
-#   borrador. Solo si se marca "enviar" se manda a revisión de Apple con la última versión subida.
+#   borrador, y le abre las versiones de TestFlight al dueño de la cuenta. Solo si se marca
+#   "enviar" se manda a revisión de Apple con la última versión subida.
 # - En un pull request: solo revisa los textos y las fotos; no sube nada.
 # Usa los mismos secretos que appstore.yml, y APPLE_DEMO_CLAVE (la contraseña de la cuenta de
 # prueba para los revisores).
@@ -56,6 +57,14 @@ jobs:
         run: |
           echo "::error::Falta crear la app en App Store Connect (Apps -> + -> Nueva app, con mx.panaderoso.pedidos)."
           exit 1
+
+      - name: Abrir las versiones de prueba al dueño
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: python3 scripts/apple.py probadores
 
       - name: Subir la ficha
         if: github.event_name == 'workflow_dispatch'

@@ -10,6 +10,7 @@ APPLE_API_KEY, APPLE_API_KEY_ID y APPLE_API_ISSUER_ID de GitHub).
   python3 scripts/apple.py preparar        da de alta el nombre de la app (mx.panaderoso.pedidos)
                                            con sus avisos, si todavía no está; deja en GITHUB_OUTPUT
                                            el equipo y si ya existe la ficha
+  python3 scripts/apple.py probadores      abre las versiones de TestFlight al dueño de la cuenta
 
 Se puede correr las veces que sea: lo que ya existe se deja igual.
 """
@@ -176,6 +177,44 @@ def certificado(carpeta):
     print(f"Certificado y perfil listos (vencen {nuevo['attributes'].get('expirationDate', '?')[:10]}).")
 
 
+def busca_ficha():
+    filtro = urllib.parse.urlencode({'filter[bundleId]': PAQUETE})
+    fichas = exige(pide('GET', f'/apps?{filtro}'), 'No se pudo leer App Store Connect')['data']
+    return next((d for d in fichas if d['attributes'].get('bundleId') == PAQUETE), None)
+
+
+def probadores():
+    """Un grupo interno con acceso a todas las versiones, sin esperar revisión de Apple.
+
+    El correo del dueño lo da Apple y no se imprime: el registro de GitHub es público.
+    """
+    ficha = busca_ficha() or falla('Falta crear la app en App Store Connect.')
+    filtro = urllib.parse.urlencode({'filter[app]': ficha['id'], 'filter[isInternalGroup]': 'true', 'limit': 50})
+    grupos = exige(pide('GET', f'/betaGroups?{filtro}'), 'No se pudieron leer los grupos de TestFlight')['data']
+    grupo = grupos[0] if grupos else exige(pide('POST', '/betaGroups', {'data': {
+        'type': 'betaGroups',
+        'attributes': {'name': 'Panadería', 'isInternalGroup': True, 'hasAccessToAllBuilds': True},
+        'relationships': {'app': {'data': {'type': 'apps', 'id': ficha['id']}}},
+    }}), 'No se pudo hacer el grupo de TestFlight')['data']
+
+    filtro = urllib.parse.urlencode({'filter[roles]': 'ACCOUNT_HOLDER', 'limit': 1})
+    dueno = exige(pide('GET', f'/users?{filtro}'), 'No se pudo leer quién es el dueño de la cuenta')['data'][0]['attributes']
+    ya = exige(pide('GET', f"/betaGroups/{grupo['id']}/betaTesters?limit=200"), 'No se pudieron leer los probadores')['data']
+    if any((d['attributes'].get('email') or '').lower() == dueno['username'].lower() for d in ya):
+        print('El dueño de la cuenta ya puede probar las versiones de TestFlight.')
+        return
+    respuesta = pide('POST', '/betaTesters', {'data': {
+        'type': 'betaTesters',
+        'attributes': {'email': dueno['username'], 'firstName': dueno['firstName'], 'lastName': dueno['lastName']},
+        'relationships': {'betaGroups': {'data': [{'type': 'betaGroups', 'id': grupo['id']}]}},
+    }})
+    if respuesta[0] >= 300:
+        # Sin el motivo completo, que puede traer el correo.
+        codigos = ', '.join(e.get('code', '?') for e in respuesta[1].get('errors', []))
+        falla(f'No se pudo agregar al dueño de la cuenta como probador: {respuesta[0]} {codigos}')
+    print('Listo: Apple le manda la invitación de TestFlight al dueño de la cuenta.')
+
+
 def preparar():
     app_id = busca()
     if app_id is None:
@@ -201,9 +240,7 @@ def preparar():
         }}), f'No se pudo prender {permiso}')
         print(f'{permiso}: listo.')
 
-    filtro = urllib.parse.urlencode({'filter[bundleId]': PAQUETE})
-    fichas = exige(pide('GET', f'/apps?{filtro}'), 'No se pudo leer App Store Connect')['data']
-    ficha = any(d['attributes'].get('bundleId') == PAQUETE for d in fichas)
+    ficha = busca_ficha() is not None
     print('La ficha ya existe en App Store Connect.' if ficha else 'Falta crear la ficha en App Store Connect.')
     if 'GITHUB_OUTPUT' in os.environ:
         with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
@@ -217,5 +254,7 @@ if __name__ == '__main__':
         certificado(sys.argv[2])
     elif sys.argv[1:] == ['preparar']:
         preparar()
+    elif sys.argv[1:] == ['probadores']:
+        probadores()
     else:
         sys.exit(__doc__)
