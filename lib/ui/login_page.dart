@@ -12,10 +12,10 @@ import 'widgets.dart';
 
 /// Entrar o crear cuenta con correo y contraseña.
 ///
-/// En la versión web también invita a tener la app en el celular ([AppPromo]). Hasta abajo
+/// En la versión web también invita a bajar la app ([AppPromo]). Hasta abajo
 /// va el Instagram, para quien todavía no tiene cuenta.
 class LoginPage extends StatefulWidget {
-  /// Qué invitación mostrar. Null = la que toque según el aparato (en la app de Android, ninguna).
+  /// Qué invitación mostrar. Null = la que toque según el aparato (en la app, ninguna).
   final AppPromoKind? promo;
   const LoginPage({super.key, this.promo});
 
@@ -125,7 +125,7 @@ class _LoginPageState extends State<LoginPage> {
                   // Con la invitación todo va más junto: así, en un iPhone, hasta "Crea tu cuenta"
                   // y el Instagram se ven sin bajar.
                   SizedBox(height: _promo == null ? 28 : 0),
-                  Center(child: FloatingBear(size: _promo == null ? 132 : (short ? 60 : 76))),
+                  Center(child: FloatingBear(size: _promo == null ? 132 : (short ? 52 : 76))),
                   SizedBox(height: _promo == null ? 22 : (short ? 6 : 12)),
                   FadeSlideIn(
                     index: 1,

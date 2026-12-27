@@ -179,7 +179,7 @@ class _CustomerHomeState extends State<CustomerHome> {
     }
   }
 
-  /// En la versión web (iPhone) arriba va el aviso para instalarla o activar avisos.
+  /// En la versión web arriba va la invitación a bajar la app o a activar los avisos.
   /// En Android, si tiene apagadas las notificaciones, el recordatorio para prenderlas.
   /// Y hasta arriba, si hay versión nueva de la app, el aviso para actualizar.
   Widget _withWebBanner(Widget body) => Column(children: [

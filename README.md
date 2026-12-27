@@ -178,18 +178,19 @@ Es la misma app (carpeta `ios/`), con el mismo Firebase. Se arma en una Mac de G
 **Preparación (una sola vez, en Cloud Shell):** `bash scripts/preparar-iphone.sh`. Da de alta la app de iPhone en
 Firebase y crea la llave del mapa. Al final imprime los tres datos que van en `lib/firebase_options.dart` e `Info.plist`.
 
-## Versión web para iPhone
+## Versión web
 
-Los clientes con iPhone usan la app desde Safari: **https://panaderoso.web.app**.
-Con «Compartir → Agregar a pantalla de inicio» queda como app, con el ícono del oso, y ahí
-también les llegan los avisos (iPhone con iOS 16.4 o más nuevo).
+Para quien no quiere bajar la app: **https://panaderoso.web.app**, en cualquier navegador. En iPhone, con
+«Compartir → Agregar a pantalla de inicio» queda como app, con el ícono del oso, y ahí también le llegan
+los avisos (iOS 16.4 o más nuevo).
 
 - Es la misma app de clientes (catálogo, cupos, pedido, captura de transferencia, mapa de la casa,
   ver dónde va el pedido y avisos). El panel del dueño sigue solo en Android.
 - La acción **Web** de GitHub (`.github/workflows/web.yml`) la arma y la publica sola cada vez que
   algo de la app entra a `main`. No hay que reinstalar nada: al abrirla ya trae lo más nuevo.
-- Antes de iniciar sesión, la pantalla de entrar invita a tener la app (`lib/web/app_promo.dart`): en Android
-  manda a Google Play, en iPhone enseña a agregarla a la pantalla de inicio y en la compu salen las dos.
+- La pantalla de entrar invita a bajar la app, con los botones de App Store y Google Play
+  (`lib/web/app_promo.dart`). Ya con la sesión iniciada, en el celular sale un aviso arriba con el botón a su
+  tienda (`lib/web/web_app_banner.dart`); con la ✕ ya no vuelve a salir.
 - Lo que solo es de la web vive en `lib/web/` y `web/`. En Android todo queda igual (cada cambio
   revisa `kIsWeb`).
 - Buscar dirección: en la web se usa OpenStreetMap (Nominatim), gratis y sin llave.
