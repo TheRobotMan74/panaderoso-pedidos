@@ -1,8 +1,8 @@
 // Las pantallas de la app con datos de ejemplo, para las fotos de la App Store y para ver cómo
-// queda en un iPhone sin tener uno. NO va en la app real: solo la arma .github/workflows/ios.yml.
+// queda en un iPhone sin tener uno. NO va en la app real: solo la arma .github/workflows/capturas-iphone.yml.
 //
 //   flutter build ios --simulator --debug -t tool/capturas/main.dart
-//   SIMCTL_CHILD_ESCENA=mapa xcrun simctl launch booted mx.panaderoso.pedidos
+// La pantalla se elige con el archivo tmp/escena de la carpeta de la app (ver el workflow).
 import 'dart:io';
 
 import 'package:intl/date_symbol_data_local.dart';
@@ -28,7 +28,8 @@ import 'datos.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('es_MX');
-  runApp(Demo(escena: Platform.environment['ESCENA'] ?? 'menu'));
+  final escena = File('${Directory.systemTemp.path}/escena');
+  runApp(Demo(escena: escena.existsSync() ? escena.readAsStringSync().trim() : 'menu'));
 }
 
 /// Una de las [escenas], con todo listo para la foto.

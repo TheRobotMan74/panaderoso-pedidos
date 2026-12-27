@@ -23,15 +23,21 @@ import UIKit
     agitar = FlutterMethodChannel(
       name: "panaderoso/agitar",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
-  }
-
-  override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-    if motion == .motionShake {
-      #if DEBUG
-        NSLog("Panaderoso: agitaron el celular")
-      #endif
-      agitar?.invokeMethod("agitado", arguments: nil)
+    NotificationCenter.default.addObserver(forName: .agitaron, object: nil, queue: .main) { [weak self] _ in
+      self?.agitar?.invokeMethod("agitado", arguments: nil)
     }
+  }
+}
+
+extension Notification.Name {
+  static let agitaron = Notification.Name("PanaderosoAgitaron")
+}
+
+// El iPhone le avisa a la ventana cuando agitan el celular.
+extension UIWindow {
+  open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
     super.motionEnded(motion, with: event)
+    guard motion == .motionShake else { return }
+    NotificationCenter.default.post(name: .agitaron, object: nil)
   }
 }

@@ -46,9 +46,14 @@ jobs:
           xcrun simctl privacy "$id" grant location "$app"
           xcrun simctl location "$id" set 25.6905,-100.3355
           mkdir -p capturas
-          for e in menu pedido mapa pedidos chat casa perfil entrar sincuenta; do
-            SIMCTL_CHILD_ESCENA=$e xcrun simctl launch --terminate-running-process "$id" "$app" -AppleLanguages '(es-MX)' -AppleLocale es_MX
+          datos=$(xcrun simctl get_app_container "$id" "$app" data)
+          mkdir -p "$datos/tmp"
+          for e in menu oso pedido mapa pedidos chat casa perfil entrar sincuenta; do
+            echo "$e" > "$datos/tmp/escena"
+            xcrun simctl launch --terminate-running-process "$id" "$app" -AppleLanguages '(es-MX)' -AppleLocale es_MX
             sleep 15
+            # El secreto del oso: sale al agitar el celular.
+            [ "$e" != oso ] || { xcrun simctl spawn "$id" notifyutil -p com.apple.UIKit.SimulatorShake; sleep 3; }
             xcrun simctl io "$id" screenshot "capturas/$e.png"
             xcrun simctl spawn "$id" launchctl list | grep -q "$app" || echo "::warning::Se cerró sola en $e"
           done
