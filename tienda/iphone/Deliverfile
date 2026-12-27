@@ -1,0 +1,33 @@
+# Lo que lleva la ficha de Panaderoso en la App Store. Lo usa .github/workflows/ficha-iphone.yml
+# (fastlane deliver) desde esta carpeta; los textos están en textos/ y las fotos en fotos/.
+app_identifier 'mx.panaderoso.pedidos'
+platform 'ios'
+api_key_path ENV['LLAVE_APPLE'] if ENV['LLAVE_APPLE']
+
+# El mismo número de versión que la app (pubspec.yaml).
+app_version File.read('../../pubspec.yaml')[/^version:\s*([\d.]+)/, 1]
+
+metadata_path 'textos'
+screenshots_path 'fotos'
+overwrite_screenshots true
+skip_binary_upload true # la app la sube appstore.yml
+force true # sin preguntas: corre solo
+
+# Gratis y solo en México, donde se reparte. La disponibilidad solo se pone la primera vez.
+price_tier 0
+initial_availability_territories ['MEX']
+app_rating_config_path 'edad.json'
+
+# La contraseña de la cuenta de prueba para los revisores de Apple vive en los secretos de GitHub.
+clave = ENV['APPLE_DEMO_CLAVE'].to_s
+app_review_information(demo_password: clave) unless clave.empty?
+
+# Mandarla a revisión solo cuando se pide; al aprobarse sale sola.
+submit_for_review ENV['ENVIAR'] == 'true'
+automatic_release true
+submission_information(
+  export_compliance_uses_encryption: false,
+  content_rights_contains_third_party_content: true, # el mapa es de Google, con su licencia
+)
+precheck_include_in_app_purchases false
+run_precheck_before_submit ENV['ENVIAR'] == 'true'
