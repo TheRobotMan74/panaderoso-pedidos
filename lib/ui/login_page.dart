@@ -91,7 +91,7 @@ class _LoginPageState extends State<LoginPage> {
         _ => 'No se pudo entrar ($code).',
       };
 
-  /// iPhone: ver el menú sin cuenta. Si ahí toca "Crear mi cuenta", regresa ya en eso.
+  /// iPhone: ver el menú sin cuenta. Si ahí toca "Crear cuenta y pedir", regresa ya en eso.
   Future<void> _seeMenu() async {
     final create =
         await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const MenuPreviewPage()));
@@ -228,7 +228,8 @@ class _LoginPageState extends State<LoginPage> {
                       child: Text(_creating ? 'Ya tengo cuenta, entrar' : '¿Primera vez? Crea tu cuenta'),
                     ),
                   ),
-                  if (isIphoneApp)
+                  // Con la invitación es la página en Safari: ahí no hace falta.
+                  if (isIphoneApp && _promo == null)
                     FadeSlideIn(
                       index: 4,
                       child: TextButton(

@@ -64,7 +64,7 @@ class _MenuPreviewPageState extends State<MenuPreviewPage> {
         child: MaxWidth(
           maxWidth: 480,
           child: HoneyButton(
-            label: 'Crear mi cuenta para pedir',
+            label: 'Crear cuenta y pedir',
             icon: Icons.person_add_alt_1_rounded,
             onPressed: () => Navigator.pop(context, true),
           ),

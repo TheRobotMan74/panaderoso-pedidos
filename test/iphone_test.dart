@@ -1,6 +1,7 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:panaderoso_pedidos/firebase_options.dart';
 import 'package:panaderoso_pedidos/models.dart';
 import 'package:panaderoso_pedidos/services/device.dart';
@@ -11,6 +12,27 @@ import 'package:panaderoso_pedidos/ui/menu_preview_page.dart';
 import 'package:panaderoso_pedidos/ui/theme.dart';
 
 void main() {
+  // Con las letras de verdad: las de prueba son más anchas.
+  setUpAll(() async {
+    for (final (family, files) in const [
+      ('Nunito', ['Nunito-Regular', 'Nunito-SemiBold', 'Nunito-Bold', 'Nunito-ExtraBold']),
+      ('Fraunces', ['Fraunces-SemiBold', 'Fraunces-Bold']),
+    ]) {
+      final loader = FontLoader(family);
+      for (final f in files) {
+        loader.addFont(rootBundle.load('assets/fonts/$f.ttf'));
+      }
+      await loader.load();
+    }
+  });
+
+  setUp(() => PackageInfo.setMockInitialValues(
+      appName: 'Panaderoso',
+      packageName: 'mx.panaderoso.pedidos',
+      version: '1.1.0',
+      buildNumber: '7',
+      buildSignature: ''));
+
   final iphone = TargetPlatformVariant.only(TargetPlatform.iOS);
   final android = TargetPlatformVariant.only(TargetPlatform.android);
 
@@ -38,6 +60,7 @@ void main() {
       // Para el servidor de antes: que tampoco le pida una APK ni una mejora.
       expect(info['play'], isTrue);
       expect(info['version'], 0);
+      expect(info['armado'], 7);
     }, variant: iphone);
 
     testWidgets('en Android todo sigue igual', (tester) async {
@@ -86,7 +109,7 @@ void main() {
     expect(find.textContaining('Agotado por ahora'), findsOneWidget);
     expect(find.textContaining('Sabores:'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Crear mi cuenta para pedir'));
+    await tester.tap(find.text('Crear cuenta y pedir'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(result, isTrue);
