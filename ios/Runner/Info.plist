@@ -29,7 +29,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>GoogleMapsApiKey</key>
-	<string>FALTA_LA_LLAVE_DEL_MAPA</string>
+	<string>AIzaSyBXJrniXcHhKWU3QsyJKokwLC5IMMDYD58</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

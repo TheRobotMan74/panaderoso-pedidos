@@ -19,8 +19,8 @@ class DefaultFirebaseOptions {
 
   /// La app de iPhone del mismo proyecto. La da de alta scripts/preparar-iphone.sh.
   static const ios = FirebaseOptions(
-    apiKey: '',
-    appId: '',
+    apiKey: 'AIzaSyD_w2p0O4xs1w4Ct9CCHLy7NJm3lBq7lD4',
+    appId: '1:1028279896674:ios:e1cdfdb29e1c85a0985f3b',
     messagingSenderId: '1028279896674',
     projectId: 'panaderoso',
     storageBucket: 'panaderoso.firebasestorage.app',
