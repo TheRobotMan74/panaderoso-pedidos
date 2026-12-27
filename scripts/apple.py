@@ -11,6 +11,7 @@ APPLE_API_KEY, APPLE_API_KEY_ID y APPLE_API_ISSUER_ID de GitHub).
                                            con sus avisos, si todavía no está; deja en GITHUB_OUTPUT
                                            el equipo y si ya existe la ficha
   python3 scripts/apple.py probadores      abre las versiones de TestFlight al dueño de la cuenta
+  python3 scripts/apple.py estado          dice cómo va la revisión de Apple; no cambia nada
 
 Se puede correr las veces que sea: lo que ya existe se deja igual.
 """
@@ -135,7 +136,9 @@ def busca():
 def certificado(carpeta):
     """Un certificado nuevo cada vez: así su llave privada nunca se guarda en ningún lado.
 
-    Antes borra el de la vez pasada (lo ya subido a Apple no se afecta). Los demás ni los toca.
+    Antes borra el de la vez pasada, y Apple le avisa por correo al dueño. Las apps que ya están en
+    la App Store no se afectan, pero una versión subida y sin mandar a revisión sí puede quedar
+    inválida: por eso se hace solo al subir una nueva. Los demás certificados ni los toca.
     """
     def en(nombre):
         return os.path.join(carpeta, nombre)
@@ -215,6 +218,21 @@ def probadores():
     print('Listo: Apple le manda la invitación de TestFlight al dueño de la cuenta.')
 
 
+def estado():
+    ficha = busca_ficha() or falla('Falta crear la app en App Store Connect.')
+    filtro = urllib.parse.urlencode({'include': 'build', 'limit': 5})
+    datos = exige(pide('GET', f"/apps/{ficha['id']}/appStoreVersions?{filtro}"), 'No se pudieron leer las versiones')
+    armados = {d['id']: d['attributes'] for d in datos.get('included', []) if d['type'] == 'builds'}
+    for v in datos['data']:
+        a = v['attributes']
+        armado = armados.get(((v['relationships'].get('build') or {}).get('data') or {}).get('id'), {})
+        print(f"Versión {a['versionString']} ({armado.get('version', 'sin app')}): "
+              f"{a.get('appVersionState') or a.get('appStoreState')}; la app subida: {armado.get('processingState', '-')}.")
+    filtro = urllib.parse.urlencode({'filter[app]': ficha['id'], 'filter[platform]': 'IOS', 'limit': 5})
+    for r in exige(pide('GET', f'/reviewSubmissions?{filtro}'), 'No se pudieron leer los envíos')['data']:
+        print(f"Envío a revisión del {r['attributes'].get('submittedDate') or '(sin mandar)'}: {r['attributes']['state']}.")
+
+
 def preparar():
     app_id = busca()
     if app_id is None:
@@ -256,5 +274,7 @@ if __name__ == '__main__':
         preparar()
     elif sys.argv[1:] == ['probadores']:
         probadores()
+    elif sys.argv[1:] == ['estado']:
+        estado()
     else:
         sys.exit(__doc__)

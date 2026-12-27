@@ -163,7 +163,7 @@ Es la misma app (carpeta `ios/`), con el mismo Firebase. Se arma en una Mac de G
   (`lib/ui/menu_preview_page.dart`, lo pide Apple).
 - La acción **App Store** (`.github/workflows/appstore.yml`) la firma y la sube a App Store Connect (TestFlight).
   Se corre a mano: Actions → App Store → Run workflow. Usa la llave de Apple en los secretos `APPLE_API_KEY`,
-  `APPLE_API_KEY_ID` y `APPLE_API_ISSUER_ID`; no hay certificados que renovar, porque cada corrida hace el suyo. La
+  `APPLE_API_KEY_ID` y `APPLE_API_ISSUER_ID`; no hay certificados que renovar, porque cada subida hace el suyo (Apple avisa por correo que se borró el anterior). La
   firma normal de Xcode no sirve: el nombre de la cuenta lleva acentos y App Store Connect la rechaza
   (`scripts/firmar-iphone.sh`).
 - La ficha de la App Store (textos, fotos, edad, notas para los revisores) vive en `tienda/iphone`. La sube la acción
