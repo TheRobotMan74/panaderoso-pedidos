@@ -69,8 +69,10 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(camposDelServidor());
     }
 
+    // El menú (panes y precios) lo puede ver cualquiera, también sin cuenta: en la app de
+    // iPhone se ve antes de registrarse. Para pedir sí hace falta cuenta.
     match /products/{id} {
-      allow read: if signedIn();
+      allow read: if true;
       allow write: if isOwner();
     }
 

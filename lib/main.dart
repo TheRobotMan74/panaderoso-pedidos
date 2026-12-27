@@ -15,6 +15,7 @@ import 'services/repo.dart';
 import 'ui/account/account_gates.dart';
 import 'ui/customer/contact_card.dart' show contactPhoneOf;
 import 'ui/customer/customer_home.dart';
+import 'ui/iphone.dart';
 import 'ui/login_page.dart';
 import 'ui/market/market_pos_page.dart';
 import 'ui/owner/owner_home.dart';
@@ -36,14 +37,16 @@ Future<void> main() async {
     _firebaseReady = await _startWeb();
   } else if (DefaultFirebaseOptions.isConfigured) {
     _firebaseReady = true;
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.android);
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.current);
     // App Check: cada pedido, foto o consulta lleva un "pase" que dice que viene de
-    // nuestra app original (revisado por Google con Play Integrity) y no de un programa
-    // copiado. Las APK de prueba usan el pase de pruebas (sale en el registro del celular).
+    // nuestra app original (lo revisa Google con Play Integrity, y Apple con App Attest en
+    // el iPhone) y no de un programa copiado. Las apps de prueba usan el pase de pruebas
+    // (sale en el registro del celular).
     // Si algo falla, la app sigue abriendo igual.
     try {
       await FirebaseAppCheck.instance.activate(
         providerAndroid: kReleaseMode ? const AndroidPlayIntegrityProvider() : const AndroidDebugProvider(),
+        providerApple: kReleaseMode ? const AppleAppAttestProvider() : const AppleDebugProvider(),
       );
     } catch (e) {
       debugPrint('App Check no se pudo activar: $e');
@@ -107,7 +110,7 @@ class PanaderosoApp extends StatelessWidget {
       scaffoldMessengerKey: Push.messengerKey,
       theme: buildPanTheme(),
       // En pantalla ancha (la compu) la app queda centrada y no se estira de lado a lado.
-      builder: (context, child) => WideFrame(child: child ?? const SizedBox()),
+      builder: (context, child) => IphoneTouches(child: WideFrame(child: child ?? const SizedBox())),
       home:
           _firebaseReady ? const AuthGate() : (kIsWeb ? const _WebOfflinePage() : const _NotConfiguredPage()),
     );

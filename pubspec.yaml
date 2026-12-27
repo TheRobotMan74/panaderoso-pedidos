@@ -58,6 +58,10 @@ dependencies:
   web: ^1.1.1
   # Leer el sensor de movimiento de Android directo (secreto del oso), sin plugins.
   ffi: ^2.2.0
+  # App de iPhone: el mapa de Google (el que viene por defecto ya no recibe cambios) y la
+  # transición del iPhone para regresar deslizando. No cambian nada en Android.
+  google_maps_flutter_ios_sdk9: ^2.19.1
+  cupertino_ui: ^1.1.7
 
 dev_dependencies:
   flutter_test:

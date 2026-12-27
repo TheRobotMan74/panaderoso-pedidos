@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../logic/geo.dart';
 import '../../logic/schedule.dart';
 import '../../models.dart';
+import '../../services/device.dart';
 import '../../services/repo.dart';
 import '../../services/tracker.dart';
 import '../theme.dart';
@@ -166,9 +167,10 @@ class _DeliveryBannerState extends State<DeliveryBanner> {
                 .firstOrNull;
             final pickupDay = today != null && today.isPickup ? today : null;
             final Widget child;
-            if (kIsWeb) {
-              // En la compu no hay GPS del carro: el reparto en vivo se hace
-              // desde el celular. Aquí solo se ve cómo va.
+            if (!isAndroidApp) {
+              // En la compu no hay GPS del carro y el iPhone no comparte la ubicación con
+              // la pantalla apagada: el reparto en vivo se hace desde el Android. Aquí solo
+              // se ve cómo va.
               child = info.active
                   ? _box(
                       key: const ValueKey('web-repartiendo'),
@@ -178,7 +180,7 @@ class _DeliveryBannerState extends State<DeliveryBanner> {
                           ? (pickupDay.arrived
                               ? 'En ${pickupDay.pickup!.name}'
                               : 'Rumbo a ${pickupDay.pickup!.name}')
-                          : 'Repartiendo desde tu celular',
+                          : (kIsWeb ? 'Repartiendo desde tu celular' : 'Repartiendo desde tu otro celular'),
                       subtitle: '${info.viewers.length} clientes ven por dónde vas'
                           '${info.updatedAt != null ? ' · ubicación ${agoLabel(info.updatedAt, DateTime.now())}' : ''}',
                       light: true,
@@ -188,9 +190,12 @@ class _DeliveryBannerState extends State<DeliveryBanner> {
                       key: const ValueKey('web-celular'),
                       color: Pan.mielClara.withValues(alpha: 0.55),
                       leading: const Icon(Icons.phone_android_rounded, size: 30, color: Pan.caramelo),
-                      title: 'El reparto se hace desde tu celular',
+                      title: kIsWeb
+                          ? 'El reparto se hace desde tu celular'
+                          : 'El reparto se hace desde tu otro celular',
                       subtitle: 'Para que tus clientes vean por dónde vas, toca "Empezar a repartir" '
-                          'en Panaderoso de tu Android. Aquí verás cómo va.',
+                          'en ${kIsWeb ? 'Panaderoso de tu Android' : 'el celular con el que repartes'}. '
+                          'Aquí verás cómo va.',
                       action: const SizedBox.shrink(),
                     );
             } else if (_tracker.running && pickupDay != null) {

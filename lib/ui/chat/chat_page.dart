@@ -1236,7 +1236,9 @@ class ChatComposer extends StatelessWidget {
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 760),
-                        child: Row(
+                        // Tocar «Mandar» no esconde el teclado en el iPhone (ver ui/iphone.dart).
+                        child: TextFieldTapRegion(
+                            child: Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Expanded(
@@ -1294,7 +1296,7 @@ class ChatComposer extends StatelessWidget {
                               ),
                             ),
                           ],
-                        ),
+                        )),
                       ),
                     ),
                   ),

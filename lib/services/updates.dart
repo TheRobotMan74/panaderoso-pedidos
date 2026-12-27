@@ -8,6 +8,7 @@ import 'package:shorebird_code_push/shorebird_code_push.dart';
 
 import '../logic/app_version.dart';
 import 'app_code.dart';
+import 'device.dart';
 
 /// Una APK más nueva que la instalada, publicada en GitHub Releases.
 class NewApk {
@@ -191,6 +192,11 @@ class Updates {
   /// (functions/index.js → faltaActualizar).
   static Future<Map<String, Object>> appInfo() async {
     if (kIsWeb) return {'codigo': kAppCode, 'web': true};
+    // iPhone: las versiones nuevas las da la App Store, así que no se le exige ninguna.
+    // 'play' con versión 0 es para el servidor de antes de que existiera 'ios'.
+    if (isIphoneApp) {
+      return {'codigo': kAppCode, 'ios': true, 'armado': await installedNumber(), 'version': 0, 'play': true};
+    }
     return {
       'codigo': kAppCode,
       'version': await installedNumber(),

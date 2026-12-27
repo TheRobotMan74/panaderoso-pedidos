@@ -1,3 +1,5 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -117,7 +119,9 @@ ThemeData buildPanTheme() {
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: _SoftRiseTransition(),
-        TargetPlatform.iOS: _SoftRiseTransition(),
+        // En la app de iPhone, la de siempre del iPhone: así se puede regresar deslizando
+        // desde la orilla (no hay botón de atrás). En Safari ese gesto ya es del navegador.
+        TargetPlatform.iOS: kIsWeb ? _SoftRiseTransition() : CupertinoPageTransitionsBuilder(),
         TargetPlatform.linux: _SoftRiseTransition(),
         TargetPlatform.macOS: _SoftRiseTransition(),
         TargetPlatform.windows: _SoftRiseTransition(),
@@ -134,6 +138,7 @@ ThemeData buildPanTheme() {
       systemOverlayStyle: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light, // iPhone: la hora y la pila en oscuro
         systemNavigationBarColor: Pan.papel,
         systemNavigationBarIconBrightness: Brightness.dark,
       ),
@@ -288,8 +293,8 @@ ThemeData buildPanTheme() {
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: Pan.miel),
     listTileTheme: const ListTileThemeData(iconColor: Pan.tostado),
     dataTableTheme: DataTableThemeData(
-      headingTextStyle: const TextStyle(
-          fontFamily: body, fontWeight: FontWeight.w800, color: Pan.canela, fontSize: 12.5),
+      headingTextStyle:
+          const TextStyle(fontFamily: body, fontWeight: FontWeight.w800, color: Pan.canela, fontSize: 12.5),
       dataTextStyle: const TextStyle(fontFamily: body, color: Pan.cacao, fontWeight: FontWeight.w600),
       dividerThickness: 0.6,
     ),

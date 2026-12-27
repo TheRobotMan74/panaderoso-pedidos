@@ -10,6 +10,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../models.dart';
 import '../web/platform.dart';
+import 'device.dart';
 import 'repo.dart';
 
 /// Notificaciones: guarda en la cuenta el "token" de este celular (la dirección a
@@ -117,8 +118,12 @@ class Push {
       try {
         await fm.requestPermission();
       } catch (_) {}
+      // En el iPhone no hace falta el tema: al dueño ya le llegan a su cuenta (avisarDueno
+      // en functions/index.js).
       try {
-        if (user.role == Role.dueno) {
+        if (isIphoneApp) {
+          // Nada que hacer.
+        } else if (user.role == Role.dueno) {
           await fm.subscribeToTopic('dueno');
         } else {
           await fm.unsubscribeFromTopic('dueno');
@@ -158,6 +163,7 @@ class Push {
 
     var t = _token;
     if (t == null || t.isEmpty) {
+      if (isIphoneApp && !await _appleReady()) return;
       try {
         // ignore: deprecated_member_use
         t = await fm.getToken().timeout(const Duration(seconds: 20));
@@ -168,6 +174,19 @@ class Push {
       _token = t;
     }
     await _save(user.uid, t, true);
+  }
+
+  /// iPhone: el token de Firebase se arma con la dirección que Apple le da al celular, y
+  /// esa tarda unos segundos la primera vez. Regresa false si no llegó (sin internet, por
+  /// ejemplo): se vuelve a intentar al regresar a la app.
+  static Future<bool> _appleReady() async {
+    for (var i = 0; i < 20; i++) {
+      try {
+        if (await FirebaseMessaging.instance.getAPNSToken() != null) return true;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return false;
   }
 
   static Future<void> _save(String uid, String? token, bool ok) async {
