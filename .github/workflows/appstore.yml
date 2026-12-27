@@ -1,9 +1,10 @@
 # Firma la app de iPhone con la cuenta de Apple de Panaderoso y la sube a App Store Connect
 # (de ahí sale a TestFlight, y luego a la App Store). Corre en una Mac de GitHub.
 # - A mano (Actions -> App Store -> Run workflow): la firma y la sube.
-# - En un pull request que cambia la firma: solo revisa que se pueda firmar; no sube nada.
+# - En un pull request que cambia la firma: solo revisa que se arme con los permisos de la app; no
+#   sube nada ni hace certificados (al hacer uno se borra el anterior y Apple manda un correo).
 # Usa la llave de App Store Connect (rol Admin) en los secretos APPLE_API_KEY (el archivo .p8),
-# APPLE_API_KEY_ID y APPLE_API_ISSUER_ID. Los certificados los guarda Apple: aquí no hay ninguno.
+# APPLE_API_KEY_ID y APPLE_API_ISSUER_ID. El certificado se hace nuevo cada vez que se sube: aquí no hay ninguno.
 name: App Store
 
 on:
@@ -11,6 +12,7 @@ on:
     paths:
       - '.github/workflows/appstore.yml'
       - 'scripts/apple.py'
+      - 'scripts/firmar-iphone.sh'
       - 'ios/Runner/Runner.entitlements'
       - 'ios/Runner.xcodeproj/**'
   workflow_dispatch:
@@ -19,7 +21,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: appstore-${{ github.ref }}
+  # De una en una, también entre ramas: cada corrida cambia el certificado de la anterior.
+  group: appstore
   cancel-in-progress: false
 
 env:
@@ -99,44 +102,66 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
-          cat > "$RUNNER_TEMP/firmar.sh" <<'FIN'
-          # firmar.sh export|upload CARPETA
-          plist="$RUNNER_TEMP/$1.plist"
-          rm -f "$plist"
-          for k in "method string app-store-connect" "destination string $1" "teamID string $EQUIPO" \
+          plist="$RUNNER_TEMP/exportar.plist"
+          for k in "method string app-store-connect" "destination string export" "teamID string ${{ steps.apple.outputs.equipo }}" \
                    "signingStyle string automatic" "uploadSymbols bool true" "manageAppVersionAndBuildNumber bool false"; do
             /usr/libexec/PlistBuddy -c "Add :$k" "$plist" >/dev/null
           done
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Panaderoso.xcarchive" -exportPath "$2" \
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Panaderoso.xcarchive" -exportPath "$RUNNER_TEMP/firmada" \
             -exportOptionsPlist "$plist" -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/apple.p8" \
             -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
-          FIN
-          export EQUIPO="${{ steps.apple.outputs.equipo }}"
-          bash "$RUNNER_TEMP/firmar.sh" export "$RUNNER_TEMP/firmada"
+
+      # Apple rechaza la firma de Xcode por los acentos del nombre de la cuenta (ver el programa).
+      - name: Firmar con una regla sin acentos
+        if: env.CON_APPLE == 'true' && env.SUBE == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          python3 scripts/apple.py certificado "$RUNNER_TEMP/certificado"
+          bash scripts/firmar-iphone.sh "$RUNNER_TEMP/firmada" "$RUNNER_TEMP/certificado" "$RUNNER_TEMP/Panaderoso.ipa"
 
       - name: Revisar los permisos de la app firmada
         if: env.CON_APPLE == 'true'
         run: |
-          cd "$RUNNER_TEMP/firmada" && unzip -q ./*.ipa
-          codesign --verify --deep --strict Payload/Runner.app
+          ipa="$RUNNER_TEMP/Panaderoso.ipa"
+          [ "$SUBE" = true ] || ipa=$(ls "$RUNNER_TEMP"/firmada/*.ipa)
+          mkdir "$RUNNER_TEMP/revisar" && cd "$RUNNER_TEMP/revisar" && ditto -x -k "$ipa" .
+          # La firma provisional del pull request no pasa esta revisión, por los acentos.
+          [ "$SUBE" != true ] || codesign --verify --deep --strict Payload/Runner.app
           codesign -d --entitlements - --xml Payload/Runner.app > permisos.plist 2>/dev/null
           plutil -p permisos.plist
           # Sin este permiso no llegan los avisos.
           [ "$(plutil -extract aps-environment raw permisos.plist)" = production ] \
             || { echo "::error::La app firmada no trae el permiso de avisos"; exit 1; }
-          ls -lh ./*.ipa | awk '{print "Pesa " $5}'
+          ls -lh "$ipa" | awk '{print "Pesa " $5}'
+
+      # Lo mismo que revisa al subirla, pero antes de subirla.
+      - name: Preguntarle a Apple si la acepta
+        if: env.CON_APPLE == 'true' && env.SUBE == 'true'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/llaves
+        run: |
+          mkdir -p "$API_PRIVATE_KEYS_DIR"
+          cp "$RUNNER_TEMP/apple.p8" "$API_PRIVATE_KEYS_DIR/AuthKey_$APPLE_API_KEY_ID.p8"
+          xcrun altool --validate-app -f "$RUNNER_TEMP/Panaderoso.ipa" -t ios \
+            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER_ID"
 
       - name: Subir a App Store Connect
         if: env.CON_APPLE == 'true' && env.SUBE == 'true'
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          EQUIPO: ${{ steps.apple.outputs.equipo }}
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/llaves
         run: |
-          bash "$RUNNER_TEMP/firmar.sh" upload "$RUNNER_TEMP/subida"
+          xcrun altool --upload-app -f "$RUNNER_TEMP/Panaderoso.ipa" -t ios \
+            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER_ID"
           echo "Versión $GITHUB_RUN_NUMBER subida. En unos minutos sale en App Store Connect -> TestFlight." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Borrar la llave
+      - name: Borrar las llaves
         if: always()
-        run: rm -f "$RUNNER_TEMP/apple.p8"
+        run: rm -rf "$RUNNER_TEMP/apple.p8" "$RUNNER_TEMP/llaves" "$RUNNER_TEMP/certificado"
