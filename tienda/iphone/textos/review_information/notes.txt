@@ -1,0 +1,17 @@
+Panaderoso is the ordering app of a small home-delivery bakery in Monterrey, Mexico. The app is in Spanish.
+
+WITHOUT AN ACCOUNT: tap "Ver el menú sin cuenta" on the first screen to see the menu and prices. An account is only needed to order, because we need a name, phone and address to deliver the bread.
+
+TO PLACE AN ORDER: sign in with the demo account, tap "+" on any bread, open the order, choose a delivery day and time, and tap the button at the bottom. Test orders are fine: we will cancel them. The bakery opens delivery days a few at a time, so if no day is open, "Otro día" lets the customer ask for one.
+
+PAYMENTS: the app only sells physical goods (bread) that we deliver to the customer's home. They are paid in cash on delivery or by bank transfer. There are no digital goods, subscriptions or in-app purchases.
+
+LIVE MAP: it shows the delivery driver only while we are out delivering that customer's order (see the third screenshot). The customer's own location is used only while they mark their home on the map.
+
+CONTENT FROM CUSTOMERS: customers cannot contact each other. The chat is only between one customer and the bakery. A customer review is shown to others only after the bakery reads it and chooses to show it, and the bakery can block an account.
+
+DELETE ACCOUNT: tap the bear picture (top right) > "Mis datos y direcciones" > "Borrar mi cuenta", at the bottom.
+
+EASTER EGG: shaking the phone, or tapping the word "Panaderoso" 7 times on the menu, shows our bear mascot telling a bread joke. That is all it does.
+
+STAFF: the bakery's owner signs in to this same app and sees a panel to manage the orders. Customers do not have access to it.

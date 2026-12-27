@@ -1,0 +1,81 @@
+# Llena la ficha de Panaderoso en la App Store (textos, fotos, edad, precio, notas para los
+# revisores) con lo que hay en tienda/iphone.
+# - A mano (Actions -> Ficha de la App Store -> Run workflow): la sube a App Store Connect como
+#   borrador. Solo si se marca "enviar" se manda a revisión de Apple con la última versión subida.
+# - En un pull request: solo revisa los textos y las fotos; no sube nada.
+# Usa los mismos secretos que appstore.yml, y APPLE_DEMO_CLAVE (la contraseña de la cuenta de
+# prueba para los revisores).
+name: Ficha de la App Store
+
+on:
+  pull_request:
+    paths:
+      - 'tienda/iphone/**'
+      - 'scripts/revisar-ficha.py'
+      - '.github/workflows/ficha-iphone.yml'
+  workflow_dispatch:
+    inputs:
+      enviar:
+        description: Mandarla a revisión de Apple (al aprobarse se publica sola)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ficha-iphone-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ficha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Revisar los textos y las fotos
+        run: python3 scripts/revisar-ficha.py
+
+      - name: Preparar la cuenta de Apple
+        id: apple
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          python3 scripts/apple.py preparar
+          python3 scripts/apple.py llave "$RUNNER_TEMP/apple.p8"
+          (umask 077; jq -n --rawfile key "$RUNNER_TEMP/apple.p8" \
+            '{key_id: env.APPLE_API_KEY_ID, issuer_id: env.APPLE_API_ISSUER_ID, key: $key, in_house: false}' \
+            > "$RUNNER_TEMP/apple.json")
+
+      - name: Revisar que exista la ficha
+        if: github.event_name == 'workflow_dispatch' && steps.apple.outputs.ficha != 'si'
+        run: |
+          echo "::error::Falta crear la app en App Store Connect (Apps -> + -> Nueva app, con mx.panaderoso.pedidos)."
+          exit 1
+
+      - name: Subir la ficha
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: tienda/iphone
+        env:
+          LLAVE_APPLE: ${{ runner.temp }}/apple.json
+          APPLE_DEMO_CLAVE: ${{ secrets.APPLE_DEMO_CLAVE }}
+          ENVIAR: ${{ inputs.enviar }}
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+          FASTLANE_OPT_OUT_USAGE: '1'
+          LC_ALL: C.UTF-8
+        run: |
+          if [ -z "$APPLE_DEMO_CLAVE" ]; then
+            echo "::warning::Falta el secreto APPLE_DEMO_CLAVE: la ficha se sube sin la cuenta de prueba."
+            # Sin la cuenta de prueba Apple no puede revisar los pedidos: así no se manda.
+            [ "$ENVIAR" != true ] || { echo "::error::No se mandó a revisión: falta APPLE_DEMO_CLAVE."; exit 1; }
+          fi
+          gem install fastlane -v 2.243.0 --no-document --user-install >/dev/null
+          "$(ruby -e 'print Gem.user_dir')/bin/fastlane" deliver
+
+      - name: Borrar la llave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/apple.p8" "$RUNNER_TEMP/apple.json"
