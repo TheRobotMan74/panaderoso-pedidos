@@ -5,10 +5,11 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const FOTOS = [
-  ['menu', 'Pan recién horneado', 'Escoge tus favoritos en segundos'],
+  ['panes', 'Pan recién horneado', 'Escoge tus favoritos en segundos'],
   ['pedido', 'Tú escoges el día', 'Y te lo llevamos hasta tu puerta'],
   ['mapa', 'Sigue tu pedido en vivo', 'Mira en el mapa cuánto le falta'],
-  ['pedidos', 'Sin sorpresas', 'Tu pedido, tu envío y tu total, bien claros'],
+  ['detalle', 'Hojaldre de verdad', 'Crujiente por fuera, suavecito por dentro'],
+  ['menu', 'Junta y te regalamos', 'Con tu tarjeta de lealtad'],
   ['chat', 'Platica con el panadero', 'Te contestamos en el chat de la app'],
   ['casa', 'Marca tu casa', 'Y guarda hasta 3 direcciones'],
 ];

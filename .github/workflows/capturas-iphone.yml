@@ -48,7 +48,7 @@ jobs:
           mkdir -p capturas
           datos=$(xcrun simctl get_app_container "$id" "$app" data)
           mkdir -p "$datos/tmp"
-          for e in menu oso pedido mapa pedidos chat casa perfil entrar sincuenta; do
+          for e in menu panes detalle oso pedido mapa pedidos chat casa perfil entrar sincuenta; do
             echo "$e" > "$datos/tmp/escena"
             xcrun simctl launch --terminate-running-process "$id" "$app" -AppleLanguages '(es-MX)' -AppleLocale es_MX
             sleep 15

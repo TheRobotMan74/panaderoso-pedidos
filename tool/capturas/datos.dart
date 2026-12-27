@@ -1,5 +1,7 @@
 // Datos de ejemplo para las fotos de la App Store (ver main.dart). NO va en la app real.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:panaderoso_pedidos/logic/credit.dart';
@@ -96,6 +98,55 @@ final demoProducts = <Product>[
     'sortOrder': 3,
   }),
 ];
+
+/// Cambia los panes de ejemplo por los de verdad (los mismos que ve cualquiera en "Ver el menú sin
+/// cuenta"), para que las fotos salgan con el pan de la panadería. Sin internet se quedan los de ejemplo.
+Future<void> cargaPanes() async {
+  try {
+    final cliente = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final r = await (await cliente.getUrl(
+      Uri.parse(
+        'https://firestore.googleapis.com/v1/projects/panaderoso/databases/(default)/documents/products?pageSize=50',
+      ),
+    )).close();
+    final datos = jsonDecode(await utf8.decodeStream(r)) as Map<String, dynamic>;
+    final panes = [
+      for (final d in datos['documents'] as List)
+        () {
+          final campos = (d['fields'] as Map<String, dynamic>).map((k, v) => MapEntry(k, _valor(v as Map)));
+          final nombre = '${campos['name']}'.toLowerCase();
+          // Los pedidos de ejemplo usan estos nombres cortos.
+          final id = switch (nombre) {
+            _ when nombre.contains('chocolat') => 'choco',
+            _ when nombre.contains('jam') => 'jyq',
+            _ when nombre.contains('pizza') => 'pizza',
+            _ when nombre.contains('dona') => 'donas',
+            _ => '${d['name']}'.split('/').last,
+          };
+          return Product.fromMap(id, campos);
+        }(),
+    ].where((p) => p.available).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    if ({'choco', 'jyq', 'pizza', 'donas'}.difference({for (final p in panes) p.id}).isEmpty) {
+      demoProducts
+        ..clear()
+        ..addAll(panes);
+    }
+  } catch (e) {
+    // ignore: avoid_print
+    print('Se quedan los panes de ejemplo: $e');
+  }
+}
+
+/// Un valor como lo manda Firestore por internet: {"stringValue": "Dona"}, {"integerValue": "3"}...
+Object? _valor(Map v) => switch (v.keys.first) {
+  'integerValue' => int.parse('${v['integerValue']}'),
+  'arrayValue' => [for (final x in (v['arrayValue'] as Map)['values'] as List? ?? const []) _valor(x as Map)],
+  'mapValue' => ((v['mapValue'] as Map)['fields'] as Map? ?? const {}).map(
+    (k, x) => MapEntry('$k', _valor(x as Map)),
+  ),
+  'nullValue' => null,
+  _ => v.values.first,
+};
 
 String _key(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
