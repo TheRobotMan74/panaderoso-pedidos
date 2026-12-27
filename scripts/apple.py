@@ -5,6 +5,8 @@ Lo corre .github/workflows/appstore.yml con la llave de App Store Connect (secre
 APPLE_API_KEY, APPLE_API_KEY_ID y APPLE_API_ISSUER_ID de GitHub).
 
   python3 scripts/apple.py llave ARCHIVO   guarda la llave en ARCHIVO, bien formada
+  python3 scripts/apple.py certificado DIR hace un certificado para firmar y su perfil; deja en DIR
+                                           llave.pem, certificado.cer y perfil.mobileprovision
   python3 scripts/apple.py preparar        da de alta el nombre de la app (mx.panaderoso.pedidos)
                                            con sus avisos, si todavía no está; deja en GITHUB_OUTPUT
                                            el equipo y si ya existe la ficha
@@ -28,6 +30,8 @@ API = 'https://api.appstoreconnect.apple.com/v1'
 # App Attest (el pase que dice que es nuestra app original) no hace falta aquí: en TestFlight y en
 # la App Store funciona sin prenderlo.
 PERMISOS = ['PUSH_NOTIFICATIONS']
+# El perfil que hace este programa. Con él se reconoce qué certificado es suyo y se puede borrar.
+PERFIL = 'Panaderoso GitHub'
 
 
 def falla(texto):
@@ -54,9 +58,9 @@ def llave_pem():
     return '\n'.join(['-----BEGIN PRIVATE KEY-----', *renglones, '-----END PRIVATE KEY-----', ''])
 
 
-def guardar_llave(ruta):
+def guardar(ruta, texto):
     with os.fdopen(os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-        f.write(llave_pem())
+        f.write(texto)
 
 
 def b64(datos):
@@ -83,7 +87,7 @@ def pase():
     texto = '.'.join(b64(json.dumps(p, separators=(',', ':')).encode()) for p in partes)
     with tempfile.TemporaryDirectory() as carpeta:
         ruta = os.path.join(carpeta, 'llave.p8')
-        guardar_llave(ruta)
+        guardar(ruta, llave_pem())
         r = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', ruta], input=texto.encode(), capture_output=True)
     if r.returncode != 0:
         falla('La llave del secreto APPLE_API_KEY no sirve: vuelve a copiarla completa.')
@@ -120,13 +124,59 @@ def exige(respuesta, que):
     falla(f'{que}: {estado} {motivo}')
 
 
-def preparar():
-    def busca():
-        filtro = urllib.parse.urlencode({'filter[identifier]': PAQUETE, 'limit': 50})
-        datos = exige(pide('GET', f'/bundleIds?{filtro}'), 'No se pudo leer la cuenta de Apple')['data']
-        # El filtro de Apple también regresa los que solo se parecen.
-        return next((d for d in datos if d['attributes']['identifier'] == PAQUETE), None)
+def busca():
+    filtro = urllib.parse.urlencode({'filter[identifier]': PAQUETE, 'limit': 50})
+    datos = exige(pide('GET', f'/bundleIds?{filtro}'), 'No se pudo leer la cuenta de Apple')['data']
+    # El filtro de Apple también regresa los que solo se parecen.
+    return next((d for d in datos if d['attributes']['identifier'] == PAQUETE), None)
 
+
+def certificado(carpeta):
+    """Un certificado nuevo cada vez: así su llave privada nunca se guarda en ningún lado.
+
+    Antes borra el de la vez pasada (lo ya subido a Apple no se afecta). Los demás ni los toca.
+    """
+    def en(nombre):
+        return os.path.join(carpeta, nombre)
+
+    app_id = busca() or falla('Falta dar de alta el nombre de la app: corre antes "preparar".')
+    filtro = urllib.parse.urlencode({'filter[name]': PERFIL, 'include': 'certificates', 'limit': 50})
+    viejos = exige(pide('GET', f'/profiles?{filtro}'), 'No se pudieron leer los perfiles')['data']
+    for perfil in (p for p in viejos if p['attributes']['name'] == PERFIL):
+        exige(pide('DELETE', f"/profiles/{perfil['id']}"), 'No se pudo borrar el perfil anterior')
+        for c in perfil['relationships']['certificates'].get('data', []):
+            estado, _ = pide('DELETE', f"/certificates/{c['id']}")
+            print(f'Certificado anterior: {"borrado" if estado < 300 else f"ya no estaba ({estado})"}.')
+
+    os.makedirs(carpeta, mode=0o700, exist_ok=True)
+    guardar(en('llave.pem'), subprocess.run(['openssl', 'genrsa', '2048'], check=True, capture_output=True, text=True).stdout)
+    solicitud = subprocess.run(['openssl', 'req', '-new', '-key', en('llave.pem'), '-subj', '/CN=Panaderoso/C=MX'],
+                               check=True, capture_output=True, text=True).stdout
+    nuevo = exige(pide('POST', '/certificates', {'data': {
+        'type': 'certificates',
+        'attributes': {'certificateType': 'DISTRIBUTION', 'csrContent': solicitud},
+    }}), 'No se pudo hacer el certificado')['data']
+    respuesta = pide('POST', '/profiles', {'data': {
+        'type': 'profiles',
+        'attributes': {'name': PERFIL, 'profileType': 'IOS_APP_STORE'},
+        'relationships': {
+            'bundleId': {'data': {'type': 'bundleIds', 'id': app_id['id']}},
+            'certificates': {'data': [{'type': 'certificates', 'id': nuevo['id']}]},
+        },
+    }})
+    if respuesta[0] >= 300:
+        pide('DELETE', f"/certificates/{nuevo['id']}")
+    perfil = exige(respuesta, 'No se pudo hacer el perfil')['data']
+    for nombre, texto in {
+        'certificado.cer': nuevo['attributes']['certificateContent'],
+        'perfil.mobileprovision': perfil['attributes']['profileContent'],
+    }.items():
+        with open(en(nombre), 'wb') as f:
+            f.write(base64.b64decode(texto))
+    print(f"Certificado y perfil listos (vencen {nuevo['attributes'].get('expirationDate', '?')[:10]}).")
+
+
+def preparar():
     app_id = busca()
     if app_id is None:
         exige(pide('POST', '/bundleIds', {'data': {
@@ -162,7 +212,9 @@ def preparar():
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['llave'] and len(sys.argv) == 3:
-        guardar_llave(sys.argv[2])
+        guardar(sys.argv[2], llave_pem())
+    elif sys.argv[1:2] == ['certificado'] and len(sys.argv) == 3:
+        certificado(sys.argv[2])
     elif sys.argv[1:] == ['preparar']:
         preparar()
     else:
