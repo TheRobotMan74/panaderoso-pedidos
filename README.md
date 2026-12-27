@@ -161,6 +161,9 @@ Es la misma app (carpeta `ios/`), con el mismo Firebase. Se arma en una Mac de G
   solo desde el Android (el iPhone no pide la ubicación en segundo plano), se regresa deslizando desde la orilla,
   el teclado se esconde al tocar fuera (`lib/ui/iphone.dart`) y se puede ver el menú sin cuenta
   (`lib/ui/menu_preview_page.dart`, lo pide Apple).
+- La acción **App Store** (`.github/workflows/appstore.yml`) la firma y la sube a App Store Connect (TestFlight).
+  Se corre a mano: Actions → App Store → Run workflow. Usa la llave de Apple en los secretos `APPLE_API_KEY`,
+  `APPLE_API_KEY_ID` y `APPLE_API_ISSUER_ID`; no hay certificados que renovar.
 - Versiones nuevas: las da la App Store. A los de iPhone no se les exige la última para pedir (`functions/version.js`).
 - Llave del mapa: `GoogleMapsApiKey` en `ios/Runner/Info.plist`, limitada a esta app y a "Maps SDK for iOS".
 - Privacidad: `ios/Runner/PrivacyInfo.xcprivacy` dice qué datos usa la app; si cambia, también se

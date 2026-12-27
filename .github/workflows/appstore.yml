@@ -1,0 +1,142 @@
+# Firma la app de iPhone con la cuenta de Apple de Panaderoso y la sube a App Store Connect
+# (de ahí sale a TestFlight, y luego a la App Store). Corre en una Mac de GitHub.
+# - A mano (Actions -> App Store -> Run workflow): la firma y la sube.
+# - En un pull request que cambia la firma: solo revisa que se pueda firmar; no sube nada.
+# Usa la llave de App Store Connect (rol Admin) en los secretos APPLE_API_KEY (el archivo .p8),
+# APPLE_API_KEY_ID y APPLE_API_ISSUER_ID. Los certificados los guarda Apple: aquí no hay ninguno.
+name: App Store
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/appstore.yml'
+      - 'scripts/apple.py'
+      - 'ios/Runner/Runner.entitlements'
+      - 'ios/Runner.xcodeproj/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appstore-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
+
+jobs:
+  subir:
+    name: Firmar y subir
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      CON_APPLE: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
+      SUBE: ${{ github.event_name == 'workflow_dispatch' }}
+    steps:
+      - name: Revisar que estén las llaves de Apple
+        if: env.CON_APPLE != 'true'
+        run: |
+          echo "::warning::Faltan los secretos de Apple (APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID): no se firmó nada."
+          [ "$SUBE" != true ]
+
+      - uses: actions/checkout@v4
+        if: env.CON_APPLE == 'true'
+
+      # Primero lo de la cuenta: si algo falta ahí, se sabe en segundos y no después de armarla.
+      - name: Preparar la cuenta de Apple
+        id: apple
+        if: env.CON_APPLE == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          python3 scripts/apple.py preparar
+          python3 scripts/apple.py llave "$RUNNER_TEMP/apple.p8"
+
+      - name: Revisar que exista la ficha
+        if: env.CON_APPLE == 'true' && env.SUBE == 'true' && steps.apple.outputs.ficha != 'si'
+        run: |
+          echo "::error::Falta crear la app en App Store Connect (Apps -> + -> Nueva app, con mx.panaderoso.pedidos)."
+          exit 1
+
+      - uses: subosito/flutter-action@v2
+        if: env.CON_APPLE == 'true'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Preparar el proyecto
+        if: env.CON_APPLE == 'true'
+        run: |
+          flutter pub get
+          # El mismo sello que en Android y la web (ver lib/services/app_code.dart).
+          codigo=$(git log -1 --format=%ct HEAD)
+          sed -i '' "s/^const int kAppCode = .*;/const int kAppCode = $codigo;/" lib/services/app_code.dart
+          grep -q "^const int kAppCode = $codigo;" lib/services/app_code.dart
+          flutter build ios --config-only --release --no-codesign --build-number "$GITHUB_RUN_NUMBER"
+
+      # Se arma con una firma provisional (como lo hace Xcode Cloud), que lleva los permisos de
+      # la app; la firma de verdad la pone Apple en el siguiente paso.
+      - name: Armar
+        if: env.CON_APPLE == 'true'
+        run: |
+          set -o pipefail
+          xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Panaderoso.xcarchive" \
+            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="${{ steps.apple.outputs.equipo }}" \
+            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            > "$RUNNER_TEMP/armar.log" 2>&1 \
+            || { grep -E "error:|warning: .*(sign|entitle)" "$RUNNER_TEMP/armar.log" | head -40; tail -40 "$RUNNER_TEMP/armar.log"; exit 1; }
+          tail -3 "$RUNNER_TEMP/armar.log"
+
+      - name: Firmar
+        if: env.CON_APPLE == 'true'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/firmar.sh" <<'FIN'
+          # firmar.sh export|upload CARPETA
+          plist="$RUNNER_TEMP/$1.plist"
+          rm -f "$plist"
+          for k in "method string app-store-connect" "destination string $1" "teamID string $EQUIPO" \
+                   "signingStyle string automatic" "uploadSymbols bool true" "manageAppVersionAndBuildNumber bool false"; do
+            /usr/libexec/PlistBuddy -c "Add :$k" "$plist" >/dev/null
+          done
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Panaderoso.xcarchive" -exportPath "$2" \
+            -exportOptionsPlist "$plist" -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/apple.p8" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
+          FIN
+          export EQUIPO="${{ steps.apple.outputs.equipo }}"
+          bash "$RUNNER_TEMP/firmar.sh" export "$RUNNER_TEMP/firmada"
+
+      - name: Revisar los permisos de la app firmada
+        if: env.CON_APPLE == 'true'
+        run: |
+          cd "$RUNNER_TEMP/firmada" && unzip -q ./*.ipa
+          codesign --verify --deep --strict Payload/Runner.app
+          codesign -d --entitlements - --xml Payload/Runner.app > permisos.plist 2>/dev/null
+          plutil -p permisos.plist
+          # Sin este permiso no llegan los avisos.
+          [ "$(plutil -extract aps-environment raw permisos.plist)" = production ] \
+            || { echo "::error::La app firmada no trae el permiso de avisos"; exit 1; }
+          ls -lh ./*.ipa | awk '{print "Pesa " $5}'
+
+      - name: Subir a App Store Connect
+        if: env.CON_APPLE == 'true' && env.SUBE == 'true'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          EQUIPO: ${{ steps.apple.outputs.equipo }}
+        run: |
+          bash "$RUNNER_TEMP/firmar.sh" upload "$RUNNER_TEMP/subida"
+          echo "Versión $GITHUB_RUN_NUMBER subida. En unos minutos sale en App Store Connect -> TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Borrar la llave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/apple.p8"
