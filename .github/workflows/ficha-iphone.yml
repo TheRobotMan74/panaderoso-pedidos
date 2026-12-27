@@ -66,6 +66,12 @@ jobs:
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: python3 scripts/apple.py probadores
 
+      - name: Probar la cuenta de prueba
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPLE_DEMO_CLAVE: ${{ secrets.APPLE_DEMO_CLAVE }}
+        run: '[ -z "$APPLE_DEMO_CLAVE" ] || python3 scripts/probar-cuenta.py'
+
       - name: Subir la ficha
         if: github.event_name == 'workflow_dispatch'
         working-directory: tienda/iphone
