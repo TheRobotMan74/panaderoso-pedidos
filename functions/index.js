@@ -288,6 +288,11 @@ async function avisarCliente(uid, title, body, extra = {}) {
         priority: 'high',
         notification: { sound: 'default', ...(extra.tag ? { tag: extra.tag } : {}) },
       },
+      // App de iPhone: con sonido, y los avisos con el mismo tag se reemplazan.
+      apns: {
+        ...(extra.tag ? { headers: { 'apns-collapse-id': String(extra.tag).slice(0, 64) } } : {}),
+        payload: { aps: { sound: 'default' } },
+      },
       // Versión web (iPhone): el ícono del oso y, al tocar el aviso, abrir la app.
       webpush: {
         notification: { icon: `${PAGINA_WEB}/icons/Icon-192.png` },

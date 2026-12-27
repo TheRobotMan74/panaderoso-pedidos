@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../logic/bear_jokes.dart';
 import '../../logic/shake.dart';
+import '../../services/device.dart';
+import '../../services/iphone_shake.dart';
 import '../../services/shake_sensor.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -57,6 +59,7 @@ class BearSecretState extends State<BearSecret> with WidgetsBindingObserver, Sin
     });
     // Un momentito después de abrir, para no estorbar mientras carga el menú.
     if (_sensor) _startTimer = Timer(const Duration(milliseconds: 1500), _listen);
+    if (widget.useSensor && isIphoneApp) IphoneShake.listen(reveal);
   }
 
   Future<void> _listen() async {
@@ -83,6 +86,7 @@ class BearSecretState extends State<BearSecret> with WidgetsBindingObserver, Sin
     _tapTimer?.cancel();
     _quiet?.cancel();
     ShakeSensor.stop(_onSample);
+    IphoneShake.stop(reveal);
     _tremble.dispose();
     super.dispose();
   }

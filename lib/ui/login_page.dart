@@ -1,9 +1,11 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../services/device.dart';
 import '../services/repo.dart';
 import '../web/app_promo.dart';
 import 'instagram.dart';
+import 'menu_preview_page.dart';
 import 'password_field.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -89,6 +91,17 @@ class _LoginPageState extends State<LoginPage> {
         _ => 'No se pudo entrar ($code).',
       };
 
+  /// iPhone: ver el menú sin cuenta. Si ahí toca "Crear cuenta y pedir", regresa ya en eso.
+  Future<void> _seeMenu() async {
+    final create =
+        await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const MenuPreviewPage()));
+    if (create != true || !mounted) return;
+    setState(() {
+      _creating = true;
+      _error = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -103,7 +116,8 @@ class _LoginPageState extends State<LoginPage> {
           SafeArea(
             bottom: false,
             child: ReadableList(
-              padding: EdgeInsets.fromLTRB(24, _promo == null ? 24 : (short ? 8 : 14), 24, (short ? 10 : 24) + bottom),
+              padding: EdgeInsets.fromLTRB(
+                  24, _promo == null ? 24 : (short ? 8 : 14), 24, (short ? 10 : 24) + bottom),
               maxWidth: 480,
               builder: (context, pad) => ListView(
                 padding: pad,
@@ -214,6 +228,15 @@ class _LoginPageState extends State<LoginPage> {
                       child: Text(_creating ? 'Ya tengo cuenta, entrar' : '¿Primera vez? Crea tu cuenta'),
                     ),
                   ),
+                  // Con la invitación es la página en Safari: ahí no hace falta.
+                  if (isIphoneApp && _promo == null)
+                    FadeSlideIn(
+                      index: 4,
+                      child: TextButton(
+                        onPressed: _busy ? null : _seeMenu,
+                        child: const Text('Ver el menú sin cuenta'),
+                      ),
+                    ),
                   SizedBox(height: _promo == null ? 8 : (short ? 0 : 6)),
                   const FadeSlideIn(index: 5, child: InstagramPill()),
                 ],

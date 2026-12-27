@@ -1,0 +1,86 @@
+# App de iPhone: revisa que se pueda armar y que abra (en una Mac de GitHub, gratis porque
+# el repositorio es público). Corre solo cuando cambia algo que le puede afectar.
+# - "Abre en el simulador": la arma de prueba, la abre en un iPhone simulado y le toma foto.
+# - "Se arma para iPhone": la arma como iría a la App Store, pero sin firmar.
+# Para publicarla en la App Store falta la firma de la cuenta de Apple (ver README).
+name: iPhone
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'lib/main.dart'
+      - 'lib/firebase_options.dart'
+      - 'lib/services/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  # La app solo pide la ubicación mientras se usa: sin esto, el plugin trae también la
+  # petición de "siempre" y Apple pregunta por ella.
+  BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
+
+jobs:
+  simulador:
+    name: Abre en el simulador
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Armar para el simulador
+        run: flutter build ios --simulator --debug
+      - name: Abrirla y tomarle foto
+        run: |
+          id=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+$"))][-1].udid')
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$id" mx.panaderoso.pedidos
+          sleep 30
+          xcrun simctl io "$id" screenshot captura.png
+          # Si tronó al abrir, ya no está en la lista.
+          xcrun simctl spawn "$id" launchctl list | grep mx.panaderoso.pedidos \
+            || { echo "::error::La app se cerró sola al abrir"; \
+                 xcrun simctl spawn "$id" log show --last 2m --predicate 'process == "Runner"' | tail -80; exit 1; }
+      - name: Foto en el registro
+        if: always() && hashFiles('captura.png') != ''
+        run: |
+          sips -Z 1100 -s format jpeg -s formatOptions 60 captura.png --out captura.jpg >/dev/null
+          echo "::group::captura.jpg (base64)"
+          echo "CAPTURA_INICIO"; base64 -b 160 -i captura.jpg; echo "CAPTURA_FIN"
+          echo "::endgroup::"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('captura.png') != ''
+        with:
+          name: captura-iphone
+          path: captura.png
+
+  iphone:
+    name: Se arma para iPhone
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign

@@ -145,7 +145,7 @@ String pushReminderText(String name) {
   return '$hi Te escribo de Panaderoso 🐻🥐. Vi que no te están llegando las notificaciones de la app, '
       'así no te llegan los avisos de cuando vamos en camino ni de cuándo abrimos pedidos. '
       'Para prenderlas: en tu celular ve a Ajustes → Aplicaciones → Panaderoso → Notificaciones y actívalas. '
-      '(Si usas la versión web en iPhone: Ajustes → Notificaciones → Panaderoso.) '
+      '(En iPhone: Ajustes → Notificaciones → Panaderoso.) '
       'Si ya las tienes prendidas, solo abre la app de Panaderoso una vez para que se actualice. ¡Gracias!';
 }
 

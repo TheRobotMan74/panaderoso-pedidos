@@ -1,6 +1,6 @@
 # Panaderoso: pedidos de pan a domicilio
 
-App de Android (APK) para pedir pan a domicilio. Es una sola app con dos roles:
+App de Android y iPhone para pedir pan a domicilio. Es una sola app con dos roles:
 
 - **Cliente:** ve el catálogo, arma su pedido, elige día y horario de entrega, paga por
   transferencia (sube la captura) o en efectivo al recibir, y recibe avisos del estado de su pedido.
@@ -140,7 +140,7 @@ Las reglas de seguridad están en `firestore.rules` y `storage.rules`.
 ## Mapa y reparto en vivo
 
 - El cliente marca su casa en Google Maps al registrarse (las cuentas viejas lo hacen una vez al abrir la app).
-  La búsqueda y la dirección escrita usan el buscador de Android (gratis).
+  La búsqueda y la dirección escrita usan el buscador del celular, de Android o de Apple (gratis).
 - **Empezar a repartir** (pestaña Pedidos del dueño) comparte la ubicación con un servicio en primer
   plano (notificación fija; solo permiso "mientras se usa la app"). Escribe cada ~30 m y como mucho
   cada 10 s. Se apaga solo al entregar el último pedido del día.
@@ -148,6 +148,29 @@ Las reglas de seguridad están en `firestore.rules` y `storage.rules`.
   `nearAlertMeters` (1000 m por omisión) de su casa.
 - La llave de Google Maps va en `android/gradle.properties` como `MAPS_API_KEY`, restringida a
   `mx.panaderoso.pedidos` + la huella SHA-1 de la llave de firma y solo a "Maps SDK for Android".
+
+## App de iPhone
+
+Es la misma app (carpeta `ios/`), con el mismo Firebase. Se arma en una Mac de GitHub: no hace falta tener una.
+
+- La acción **iPhone** (`.github/workflows/ios.yml`) revisa en los pull requests que se pueda armar y que abra
+  en un iPhone simulado; la foto queda en Artifacts → `captura-iphone`.
+- La acción **Capturas de iPhone** toma las fotos para la App Store con datos de ejemplo (`tool/capturas`). También
+  sirve para ver cómo quedan las pantallas sin tener un iPhone.
+- Lo que cambia contra Android (`lib/services/device.dart` dice en cuál está): el reparto en vivo se hace
+  solo desde el Android (el iPhone no pide la ubicación en segundo plano), se regresa deslizando desde la orilla,
+  el teclado se esconde al tocar fuera (`lib/ui/iphone.dart`) y se puede ver el menú sin cuenta
+  (`lib/ui/menu_preview_page.dart`, lo pide Apple).
+- La acción **App Store** (`.github/workflows/appstore.yml`) la firma y la sube a App Store Connect (TestFlight).
+  Se corre a mano: Actions → App Store → Run workflow. Usa la llave de Apple en los secretos `APPLE_API_KEY`,
+  `APPLE_API_KEY_ID` y `APPLE_API_ISSUER_ID`; no hay certificados que renovar.
+- Versiones nuevas: las da la App Store. A los de iPhone no se les exige la última para pedir (`functions/version.js`).
+- Llave del mapa: `GoogleMapsApiKey` en `ios/Runner/Info.plist`, limitada a esta app y a "Maps SDK for iOS".
+- Privacidad: `ios/Runner/PrivacyInfo.xcprivacy` dice qué datos usa la app; si cambia, también se
+  cambia en la ficha de la App Store y en `web/privacidad.html`.
+
+**Preparación (una sola vez, en Cloud Shell):** `bash scripts/preparar-iphone.sh`. Da de alta la app de iPhone en
+Firebase y crea la llave del mapa. Al final imprime los tres datos que van en `lib/firebase_options.dart` e `Info.plist`.
 
 ## Versión web para iPhone
 

@@ -2,6 +2,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../services/device.dart';
 import '../services/repo.dart';
 import '../web/map_fallback.dart';
 import 'customer/addresses.dart';
@@ -299,6 +300,12 @@ class HomeMapPreview extends StatelessWidget {
               GoogleMap(
                 // Modo ligero: una imagen fija del mapa, gasta menos.
                 liteModeEnabled: true,
+                // El iPhone no tiene modo ligero: que tampoco se mueva, para bajar la pantalla.
+                scrollGesturesEnabled: !isIphoneApp,
+                zoomGesturesEnabled: !isIphoneApp,
+                rotateGesturesEnabled: !isIphoneApp,
+                tiltGesturesEnabled: !isIphoneApp,
+                myLocationButtonEnabled: !isIphoneApp,
                 initialCameraPosition: CameraPosition(target: at, zoom: 16),
                 markers: {Marker(markerId: const MarkerId('casa'), position: at)},
                 zoomControlsEnabled: false,

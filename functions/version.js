@@ -13,13 +13,16 @@ const VERSION_ANDROID = 'https://github.com/TheRobotMan74/panaderoso-pedidos/rel
 const VERSION_WEB = 'https://panaderoso.web.app/codigo.json';
 
 // Qué le falta a la app que pide. [app] es lo que manda la app al pedir
-// ({ codigo, version, play } en Android o { codigo, web: true } en la web).
+// ({ codigo, version, play } en Android, { codigo, web: true } en la web o
+// { codigo, ios: true, armado } en la app de iPhone, que se actualiza por la App Store:
+// a esa no se le exige ninguna versión).
 // [android] es el version.json y [web] el sello de la web; null = no se sabe, y
 // entonces no se bloquea (si GitHub no contesta, mejor dejar pedir que perder la venta).
 // Regresa 'vieja' (la app es de antes de esta revisión y no manda nada), 'apk',
 // 'mejora', 'web', o null si está al día.
 function faltaActualizar(app, android, web) {
   if (!app || typeof app !== 'object') return android ? 'vieja' : null;
+  if (app.ios === true) return null;
   const codigo = Number(app.codigo) || 0;
   if (app.web === true) return web && codigo < web ? 'web' : null;
   if (!android) return null;
