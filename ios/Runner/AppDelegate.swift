@@ -4,6 +4,9 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  // Para avisarle a la app que agitaron el celular (lib/services/iphone_shake.dart).
+  private var agitar: FlutterMethodChannel?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -17,5 +20,18 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    agitar = FlutterMethodChannel(
+      name: "panaderoso/agitar",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+  }
+
+  override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+    if motion == .motionShake {
+      #if DEBUG
+        NSLog("Panaderoso: agitaron el celular")
+      #endif
+      agitar?.invokeMethod("agitado", arguments: nil)
+    }
+    super.motionEnded(motion, with: event)
   }
 }

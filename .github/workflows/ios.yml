@@ -58,6 +58,11 @@ jobs:
           xcrun simctl spawn "$id" launchctl list | grep mx.panaderoso.pedidos \
             || { echo "::error::La app se cerró sola al abrir"; \
                  xcrun simctl spawn "$id" log show --last 2m --predicate 'process == "Runner"' | tail -80; exit 1; }
+          # Agitarlo (el secreto del oso): que el aviso llegue a la app.
+          xcrun simctl spawn "$id" notifyutil -p com.apple.UIKit.SimulatorShake
+          sleep 5
+          xcrun simctl spawn "$id" log show --last 1m --predicate 'eventMessage CONTAINS "agitaron el celular"' \
+            | grep "agitaron el celular" || echo "::warning::No llegó el aviso de agitar"
       - name: Foto en el registro
         if: always() && hashFiles('captura.png') != ''
         run: |

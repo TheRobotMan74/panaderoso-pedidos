@@ -6,6 +6,7 @@ import 'package:panaderoso_pedidos/firebase_options.dart';
 import 'package:panaderoso_pedidos/models.dart';
 import 'package:panaderoso_pedidos/services/device.dart';
 import 'package:panaderoso_pedidos/services/updates.dart';
+import 'package:panaderoso_pedidos/ui/customer/bear_secret.dart';
 import 'package:panaderoso_pedidos/ui/iphone.dart';
 import 'package:panaderoso_pedidos/ui/login_page.dart';
 import 'package:panaderoso_pedidos/ui/menu_preview_page.dart';
@@ -155,4 +156,19 @@ void main() {
       expect(focus.hasFocus, isTrue);
     }, variant: android);
   });
+
+  testWidgets('iPhone: agitar el celular saca al oso', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildPanTheme(),
+      home: const BearSecret(child: Scaffold(body: Text('menú'))),
+    ));
+    expect(find.byType(BearJokePopup), findsNothing);
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage('panaderoso/agitar',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('agitado')), (_) {});
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(BearJokePopup), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+    expect(tester.takeException(), isNull);
+  }, variant: iphone);
 }
