@@ -32,7 +32,9 @@ import 'updates.dart';
 /// movimientos (gastos e ingresos anotados a mano, también personales; solo el dueño).
 class Repo {
   Repo._();
-  static final instance = Repo._();
+
+  /// Solo las fotos de la App Store lo cambian, por uno con datos de ejemplo (tool/capturas).
+  static Repo instance = Repo._();
 
   final _db = FirebaseFirestore.instance;
   final _storage = FirebaseStorage.instance;

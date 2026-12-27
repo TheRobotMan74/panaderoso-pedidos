@@ -155,6 +155,8 @@ Es la misma app (carpeta `ios/`), con el mismo Firebase. Se arma en una Mac de G
 
 - La acción **iPhone** (`.github/workflows/ios.yml`) revisa en los pull requests que se pueda armar y que abra
   en un iPhone simulado; la foto queda en Artifacts → `captura-iphone`.
+- La acción **Capturas de iPhone** toma las fotos para la App Store con datos de ejemplo (`tool/capturas`). También
+  sirve para ver cómo quedan las pantallas sin tener un iPhone.
 - Lo que cambia contra Android (`lib/services/device.dart` dice en cuál está): el reparto en vivo se hace
   solo desde el Android (el iPhone no pide la ubicación en segundo plano), se regresa deslizando desde la orilla,
   el teclado se esconde al tocar fuera (`lib/ui/iphone.dart`) y se puede ver el menú sin cuenta

@@ -1,0 +1,69 @@
+# Fotos de la app en un iPhone simulado, con datos de ejemplo (tool/capturas): para la ficha de la
+# App Store (iPhone de 6.9 pulgadas, 1320 x 2868) y para revisar cómo se ve sin tener un iPhone.
+# Quedan en Artifacts -> capturas-iphone, y también en el registro (base64).
+name: Capturas de iPhone
+
+on:
+  pull_request:
+    paths:
+      - 'tool/capturas/**'
+      - '.github/workflows/capturas-iphone.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capturas-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
+
+jobs:
+  capturas:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Armar con datos de ejemplo
+        run: flutter build ios --simulator --debug -t tool/capturas/main.dart
+      - name: Tomar las fotos
+        run: |
+          app=mx.panaderoso.pedidos
+          id=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+ Pro Max$"))][-1].udid')
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          xcrun simctl install "$id" build/ios/iphonesimulator/Runner.app
+          xcrun simctl privacy "$id" grant location "$app"
+          xcrun simctl location "$id" set 25.6905,-100.3355
+          mkdir -p capturas
+          for e in menu pedido mapa pedidos chat casa perfil entrar sincuenta; do
+            SIMCTL_CHILD_ESCENA=$e xcrun simctl launch --terminate-running-process "$id" "$app" -AppleLanguages '(es-MX)' -AppleLocale es_MX
+            sleep 15
+            xcrun simctl io "$id" screenshot "capturas/$e.png"
+            xcrun simctl spawn "$id" launchctl list | grep -q "$app" || echo "::warning::Se cerró sola en $e"
+          done
+      - name: Fotos en el registro
+        if: always()
+        run: |
+          for f in capturas/*.png; do
+            e=$(basename "$f" .png)
+            sips -s format jpeg -s formatOptions 85 "$f" --out "$e.jpg" >/dev/null
+            echo "::group::$e"
+            echo "CAPTURA_INICIO $e"; base64 -b 4000 -i "$e.jpg"; echo "CAPTURA_FIN $e"
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-iphone
+          path: capturas/
