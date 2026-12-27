@@ -21,6 +21,7 @@ const letra = (n) => datos(path.join(raiz, 'assets', 'fonts', n), 'font/ttf');
 (async () => {
   const origen = process.argv[2];
   const destino = path.join(__dirname, 'fotos', 'es-MX');
+  for (const vieja of fs.readdirSync(destino)) fs.unlinkSync(path.join(destino, vieja));
   const navegador = await chromium.launch();
   const hoja = await navegador.newPage({ viewport: { width: 1320, height: 2868 }, deviceScaleFactor: 1 });
   for (const [i, [nombre, titulo, texto]] of FOTOS.entries()) {
