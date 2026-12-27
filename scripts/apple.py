@@ -6,8 +6,8 @@ APPLE_API_KEY, APPLE_API_KEY_ID y APPLE_API_ISSUER_ID de GitHub).
 
   python3 scripts/apple.py llave ARCHIVO   guarda la llave en ARCHIVO, bien formada
   python3 scripts/apple.py preparar        da de alta el nombre de la app (mx.panaderoso.pedidos)
-                                           con avisos y App Attest, si todavía no están; deja en
-                                           GITHUB_OUTPUT el equipo y si ya existe la ficha
+                                           con sus avisos, si todavía no está; deja en GITHUB_OUTPUT
+                                           el equipo y si ya existe la ficha
 
 Se puede correr las veces que sea: lo que ya existe se deja igual.
 """
@@ -25,8 +25,9 @@ import urllib.request
 
 PAQUETE = 'mx.panaderoso.pedidos'
 API = 'https://api.appstoreconnect.apple.com/v1'
-# Avisos (push) y App Attest (el pase que dice que es nuestra app original).
-PERMISOS = ['PUSH_NOTIFICATIONS', 'APP_ATTEST']
+# App Attest (el pase que dice que es nuestra app original) no hace falta aquí: en TestFlight y en
+# la App Store funciona sin prenderlo.
+PERMISOS = ['PUSH_NOTIFICATIONS']
 
 
 def falla(texto):
