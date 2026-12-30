@@ -12,5 +12,5 @@ class WebConfig {
 
   /// Llave de reCAPTCHA Enterprise para App Check en la web.
   /// Vacía = la web no manda "pase" de App Check (en modo monitoreo no pasa nada).
-  static const recaptchaSiteKey = '6Lc47CwuAAAAAAB71MuU1vuX24SG9cmiXes_dDPu';
+  static const recaptchaSiteKey = '6Lc47CwuAAAAAAB7lMuUlvuX24SG9cmiXes_dDPu';
 }
