@@ -3,12 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../services/push.dart';
 import '../ui/theme.dart';
+import 'app_promo.dart';
 import 'platform.dart';
 
-/// Aviso de arriba en la versión web (iPhone):
-/// - En Safari normal: cómo instalarla en la pantalla de inicio (así llegan los avisos).
-/// - Ya instalada: botón para activar los avisos de "tu pan va en camino".
-/// Desaparece solo cuando ya no hace falta, o con la ✕.
+/// Aviso de arriba en la versión web, ya con la sesión iniciada:
+/// - En el celular: que ya hay app, con el botón a su tienda. Con la ✕ ya no vuelve a salir.
+/// - Si no, donde se pueda: botón para activar los avisos de "tu pan va en camino".
 class WebAppBanner extends StatefulWidget {
   final AppUser user;
   const WebAppBanner({super.key, required this.user});
@@ -17,19 +17,24 @@ class WebAppBanner extends StatefulWidget {
   State<WebAppBanner> createState() => _WebAppBannerState();
 }
 
-enum _Kind { none, install, enablePush }
+enum _Kind { none, getApp, enablePush }
 
 class _WebAppBannerState extends State<WebAppBanner> {
-  bool _closed = false;
+  static const _appKey = 'app';
+  final _store = AppStoreLink.here;
+  late bool _appClosed = _store == null || WebPlatform.wasClosed(_appKey);
+  bool _pushClosed = false;
   bool _busy = false;
 
   _Kind get _kind {
-    if (_closed) return _Kind.none;
-    final perm = WebPlatform.notificationPermission;
-    // En iPhone los avisos solo existen con la app agregada a la pantalla de inicio.
-    if (WebPlatform.isIos && !WebPlatform.isStandalone) return _Kind.install;
-    if (perm == 'default') return _Kind.enablePush;
+    if (!_appClosed) return _Kind.getApp;
+    if (!_pushClosed && WebPlatform.notificationPermission == 'default') return _Kind.enablePush;
     return _Kind.none;
+  }
+
+  void _close(_Kind kind) {
+    if (kind == _Kind.getApp) WebPlatform.rememberClosed(_appKey);
+    setState(() => kind == _Kind.getApp ? _appClosed = true : _pushClosed = true);
   }
 
   Future<void> _enable() async {
@@ -72,33 +77,41 @@ class _WebAppBannerState extends State<WebAppBanner> {
                   child: Row(
                     children: [
                       Icon(
-                        kind == _Kind.install ? Icons.add_to_home_screen_rounded : Icons.notifications_active_rounded,
+                        kind == _Kind.getApp
+                            ? Icons.install_mobile_rounded
+                            : Icons.notifications_active_rounded,
                         color: Pan.caramelo,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: kind == _Kind.install
-                            ? const Text.rich(
+                        child: kind == _Kind.getApp
+                            ? Text.rich(
                                 TextSpan(
                                   children: [
-                                    TextSpan(
-                                      text: 'Instala Panaderoso: ',
+                                    const TextSpan(
+                                      text: '¡Ya tenemos app! ',
                                       style: TextStyle(fontWeight: FontWeight.w800),
                                     ),
                                     TextSpan(
-                                      text:
-                                          'toca Compartir ⬆️ abajo y luego '
-                                          '«Agregar a pantalla de inicio». Así te llegan los avisos.',
+                                      text: WebPlatform.isStandalone
+                                          // Si se quedan los dos, los avisos le llegan dobles.
+                                          ? 'Bájala gratis, entra con tu misma cuenta y borra este ícono.'
+                                          : 'Es gratis y entras con tu misma cuenta.',
                                     ),
                                   ],
                                 ),
-                                style: TextStyle(fontSize: 13.5, color: Pan.cacao),
+                                style: const TextStyle(fontSize: 13.5, color: Pan.cacao),
                               )
                             : const Text(
                                 'Activa los avisos para saber cuando tu pan va en camino.',
                                 style: TextStyle(fontSize: 13.5, color: Pan.cacao),
                               ),
                       ),
+                      if (kind == _Kind.getApp)
+                        TextButton(
+                          onPressed: () => _store!.open(context, newTab: WebPlatform.isStandalone),
+                          child: const Text('Bajarla'),
+                        ),
                       if (kind == _Kind.enablePush)
                         _busy
                             ? const Padding(
@@ -114,7 +127,7 @@ class _WebAppBannerState extends State<WebAppBanner> {
                         tooltip: 'Cerrar',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.close_rounded, size: 20, color: Pan.canela),
-                        onPressed: () => setState(() => _closed = true),
+                        onPressed: () => _close(kind),
                       ),
                     ],
                   ),

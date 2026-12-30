@@ -19,12 +19,6 @@ class WebPlatform {
   /// Celular o tablet Android.
   static bool get isAndroid => web.window.navigator.userAgent.contains('Android');
 
-  /// El navegador que traen adentro Instagram, Facebook, TikTok… Ahí el iPhone no deja
-  /// agregar la página a la pantalla de inicio: hay que abrirla en Safari.
-  static bool get isInAppBrowser =>
-      RegExp(r'Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|BytedanceWebview')
-          .hasMatch(web.window.navigator.userAgent);
-
   /// true cuando se abrió desde el ícono de la pantalla de inicio (no desde una pestaña).
   static bool get isStandalone {
     if (web.window.matchMedia('(display-mode: standalone)').matches) return true;
@@ -87,5 +81,19 @@ class WebPlatform {
   /// Vuelve a cargar la página, ya con la versión más nueva (Hosting no la guarda
   /// en caché: ver hosting/firebase.json).
   static void reload() => web.window.location.reload();
-}
 
+  /// true si en este navegador ya cerraron el aviso [key] con la ✕ (ver [rememberClosed]).
+  static bool wasClosed(String key) {
+    try {
+      return web.window.localStorage.getItem('panaderoso_cerrado_$key') != null;
+    } catch (_) {
+      return false; // navegación privada
+    }
+  }
+
+  static void rememberClosed(String key) {
+    try {
+      web.window.localStorage.setItem('panaderoso_cerrado_$key', '1');
+    } catch (_) {}
+  }
+}
