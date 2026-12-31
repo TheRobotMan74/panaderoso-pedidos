@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,8 +35,13 @@ class MarketPosPage extends StatefulWidget {
 
 class _MarketPosPageState extends State<MarketPosPage> {
   late final Stream<Market?> _market = Repo.instance.openMarket();
-  late final Stream<AppConfig> _config = Repo.instance.config();
   final _ticket = MarketTicket();
+
+  /// Lo de Ajustes (de aquí salen los datos para transferir). Se escucha una sola vez
+  /// para toda la caja y no en cada mercadito: al pasar de uno a otro sin cerrar la app,
+  /// Firestore no le repite los datos al que llega y la cuenta dejaba de salir.
+  final _config = ValueNotifier<AppConfig?>(null);
+  late final StreamSubscription<AppConfig> _configSub;
 
   String? _salesOf;
   Stream<({List<MarketSale> sales, bool offline})>? _sales;
@@ -47,6 +53,9 @@ class _MarketPosPageState extends State<MarketPosPage> {
   @override
   void initState() {
     super.initState();
+    _configSub = Repo.instance
+        .config()
+        .listen((c) => _config.value = c, onError: (Object e) => debugPrint('Datos para transferir: $e'));
     // En la tablet la caja usa toda la pantalla (sin marco ni barras de Android).
     WideFrame.useFullWidth(true);
     // Y del tamaño que se escogió en este aparato (⋮ → Tamaño de la pantalla).
@@ -72,6 +81,8 @@ class _MarketPosPageState extends State<MarketPosPage> {
     if (widget.asCaja) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge).catchError((_) {});
     }
+    _configSub.cancel();
+    _config.dispose();
     _ticket.dispose();
     super.dispose();
   }
@@ -156,19 +167,16 @@ class _MarketPosPageState extends State<MarketPosPage> {
           page = StreamBuilder<({List<MarketSale> sales, bool offline})>(
             key: ValueKey(m.id),
             stream: _salesFor(m.id),
-            builder: (context, sales) => StreamBuilder<AppConfig>(
-              stream: _config,
-              builder: (context, cfg) => MarketPosView(
-                market: m,
-                sales: sales.data?.sales ?? const [],
-                offline: sales.data?.offline ?? false,
-                config: cfg.data,
-                ticket: _ticket,
-                asCaja: widget.asCaja,
-                onSell: (items, total, pay, received) => _sell(m, items, total, pay, received),
-                onUndo: _undo,
-                onExit: _exit,
-              ),
+            builder: (context, sales) => MarketPosView(
+              market: m,
+              sales: sales.data?.sales ?? const [],
+              offline: sales.data?.offline ?? false,
+              config: _config,
+              ticket: _ticket,
+              asCaja: widget.asCaja,
+              onSell: (items, total, pay, received) => _sell(m, items, total, pay, received),
+              onUndo: _undo,
+              onExit: _exit,
             ),
           );
         }
@@ -190,7 +198,9 @@ class MarketPosView extends StatefulWidget {
   final Market market;
   final List<MarketSale> sales;
   final bool offline;
-  final AppConfig? config;
+
+  /// Lo de Ajustes, en vivo (null = todavía no llega).
+  final ValueListenable<AppConfig?>? config;
   final MarketTicket ticket;
   final bool asCaja;
 
@@ -1411,7 +1421,7 @@ Future<({MarketPay pay, double? received, bool gift})?> showMarketPayDialog(
   BuildContext context, {
   required MarketTicket ticket,
   required List<MarketUnit> units,
-  AppConfig? config,
+  ValueListenable<AppConfig?>? config,
 }) =>
     showDialog<({MarketPay pay, double? received, bool gift})>(
       context: context,
@@ -1424,7 +1434,7 @@ enum _Cobro { efectivo, transferencia, regalo }
 class _PayDialog extends StatefulWidget {
   final MarketTicket ticket;
   final List<MarketUnit> units;
-  final AppConfig? config;
+  final ValueListenable<AppConfig?>? config;
   const _PayDialog({required this.ticket, required this.units, this.config});
 
   @override
@@ -1486,7 +1496,6 @@ class _PayDialogState extends State<_PayDialog> {
     final pieces = _t.pieces;
     final gifts = _gift ? pieces : _t.gifts;
     final options = cashOptions(total);
-    final cfg = widget.config;
     final change = _received == null ? null : _received! - total;
     final short = MediaQuery.sizeOf(context).height < 640;
     final special = _gift || _t.hasSpecial;
@@ -1576,7 +1585,7 @@ class _PayDialogState extends State<_PayDialog> {
                 alignment: Alignment.topCenter,
                 child: switch (_cobro) {
                   _Cobro.regalo => _GiftBox(pieces: pieces, value: listTotal),
-                  _Cobro.transferencia => _BankBox(config: cfg),
+                  _Cobro.transferencia => _BankBox(config: widget.config),
                   _Cobro.efectivo => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -2043,20 +2052,40 @@ class _CashChip extends StatelessWidget {
 }
 
 /// Datos para transferir (los de Ajustes), grandes para que el cliente los copie.
+/// Si llegan tarde o los cambias en tu celular, salen sin cerrar el cobro.
 class _BankBox extends StatelessWidget {
-  final AppConfig? config;
+  final ValueListenable<AppConfig?>? config;
   const _BankBox({this.config});
 
   @override
   Widget build(BuildContext context) {
+    final live = config;
+    if (live == null) return _box(context, null);
+    return ValueListenableBuilder<AppConfig?>(
+      valueListenable: live,
+      builder: (context, c, _) => _box(context, c),
+    );
+  }
+
+  Widget _box(BuildContext context, AppConfig? c) {
     final theme = Theme.of(context);
-    final c = config;
     if (c == null || c.clabe.trim().isEmpty) {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: Pan.harina, borderRadius: BorderRadius.circular(18)),
-        child: Text('Cuando veas la transferencia en tu banco, toca "Ya transfirió".',
-            style: theme.textTheme.bodyMedium),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Cuando veas la transferencia en tu banco, toca "Ya transfirió".',
+                style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 6),
+            Text(
+              '¿No sale tu cuenta? Revisa el internet de este aparato y que tu CLABE esté en '
+              'Ajustes → Datos para transferencia.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
       );
     }
     return Container(
